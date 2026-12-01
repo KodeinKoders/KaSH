@@ -77,6 +77,17 @@ class StateFileTest {
     }
 
     @Test
+    fun aFileThatStartsWithAByteOrderMarkIsRead() {
+        // As Windows' tools write UTF-8 (Notepad, PowerShell's Set-Content -Encoding UTF8).
+        val path = directory.resolve("bom.json")
+        val state = KashState(settings = Settings(notificationStyle = NotificationStyle.KASH))
+        StateFile(path).save(state)
+        path.writeText("\uFEFF" + path.readText())
+        assertEquals(state.settings.notificationStyle, StateFile(path).load().settings.notificationStyle)
+        assertFalse(Files.list(directory).use { files -> files.anyMatch { it.fileName.toString().startsWith("bom.json.unreadable-") } })
+    }
+
+    @Test
     fun anUnreadableFileIsSetAsideAndTheStateIsEmpty() {
         val path = directory.resolve("broken.json").also { it.writeText("{ not json") }
         val file = StateFile(path)

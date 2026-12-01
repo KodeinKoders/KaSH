@@ -39,7 +39,7 @@ And Instagram's and Messenger's (Facebook's messages): their unread conversation
 And LinkedIn's: its unread conversations, with their counts.
 And Microsoft Teams' (teams.cloud.microsoft): its unread conversations, each counted as one message, since Teams shows no count; its Viva Engage communities with new posts are topics.
 
-The search, the field in the middle of the title bar or ⌘⇧K, finds any contact or topic of every service by its name (its letters in order, whatever their accents), read or unread, and opens it in its service.
+The search, the field in the middle of the title bar or ⌘⇧K (Ctrl+Shift+K on Windows), finds any contact or topic of every service by its name (its letters in order, whatever their accents), read or unread, and opens it in its service.
 A service's page often shows only part of them (the rows of a list that fit, those it loaded): KaSH keeps those it saw, from a launch to the next.
 
 The same service can be added several times, for several accounts: a label under its icon tells them apart.
@@ -51,23 +51,31 @@ A right click on a service's tile in the rail opens a menu with all of it: back,
 A link to another site opens in the system's browser; the service's own pages and the sign-in pages (Google, Microsoft, Apple, Facebook, GitHub) stay in KaSH.
 
 A contact's notifications are one: the last message, and how many are unread.
-A notification goes away once its conversation is read, in KaSH or elsewhere (on the phone, in another browser), the Notification Center's too, and those of the last launch whose conversations were read meanwhile.
+A notification goes away once its conversation is read, in KaSH or elsewhere (on the phone, in another browser), the system's too (macOS's Notification Center, Windows' notification center), and those of the last launch whose conversations were read meanwhile.
 A conversation is marked as read without showing its service, from the Unread tab (a button over its row, or its context menu) or its notification, in WhatsApp, Telegram, Discord, Slack, Messenger, Google Chat, LinkedIn and Teams; in Instagram and Google Messages, which have no such action, by opening it in the background and going back to what was open.
 A contact marked as priority (from the Unread tab, the search or Settings) has its unread conversations at the top of the Unread tab, and its notifications even in Do Not Disturb and when its service is muted.
 Do Not Disturb turns on at the hours of its ranges (each with its days, and which may go past midnight), for all of KaSH (Settings › Notifications) or a service alone (its Edit window); during a range, the rail's bell lifts it until the range ends.
 ⌘1 to ⌘9 show the services of the rail, ⌘0 the Unread tab, ⇧⌘K the search.
 In the service shown, ⌘R reloads its page, ⌘[ and ⌘] go back and forward, ⌥⌘I opens the developer tools; the menus of a service show these shortcuts.
 Each service's page has its own zoom (⌘+ and ⌘−, or its "…" menu, which also brings it back to the default), and Settings › Appearance sets the pages' default zoom and the size of KaSH's own text, in percent.
-KaSH's own notifications go away after a few seconds, or stay until they are closed (Settings › Notifications); how long macOS's stay is its own setting (banners or alerts), which Settings shows and opens.
+On Windows, the shortcuts are Ctrl's, as Chrome's there: Ctrl+1 to Ctrl+9, Ctrl+0, Ctrl+Shift+K, Ctrl+R or F5, Alt+← and Alt+→, Ctrl+Shift+I or F12, Ctrl++ and Ctrl+−.
+KaSH's own notifications go away after a few seconds, or stay until they are closed (Settings › Notifications); how long the system's stay is its own setting (macOS's banners or alerts, which Settings shows and opens; Windows' notification settings, which Settings opens).
 
 The window opens again where it was, as big and in the mode it was in (floating, maximized, full screen) when KaSH was closed.
 
 
 == Building
 
-KaSH only builds and runs on macOS for now.
-
+KaSH builds and runs on macOS (Apple silicon) and on Windows (ARM64; x64 is prepared but was not built yet), each built on its own system.
 JCEF is built from sources, from the `jcef` git submodule: JetBrains publishes the jar of JCEF, but not its native libraries.
+
+CEF is not the official build, which leaves the proprietary codecs out, but Kodein's, https://github.com/KodeinKoders/BoCEFwPC[BoCEFwPC], which has them: the services can play their MP4 videos (H.264, AAC).
+Its version is `cef` in `gradle/libs.versions.toml`, and its SHA-256 is in `jcef-native/build.gradle.kts`.
+It is built for Apple silicon and for Windows (ARM64 and x64): KaSH does not build on an Intel Mac.
+H.264, AAC and HEVC are covered by patents in many countries: whoever distributes KaSH is responsible for the patent licences that apply to them.
+
+=== macOS
+
 The build needs CMake, Ninja, pkg-config and a recent bison, which Homebrew provides:
 
 [source,bash]
@@ -81,11 +89,6 @@ The Xcode command line tools are enough: full Xcode is not needed.
 Gradle downloads Apache Ant and the JetBrains Runtime itself.
 The first build of JCEF downloads CEF and builds the dependencies of JCEF with vcpkg, which takes several minutes.
 
-CEF is not the official build, which leaves the proprietary codecs out, but Kodein's, https://github.com/KodeinKoders/BoCEFwPC[BoCEFwPC], which has them: the services can play their MP4 videos (H.264, AAC).
-Its version is `cef` in `gradle/libs.versions.toml`, and its SHA-256 is in `jcef-native/build.gradle.kts`.
-It is only built for Apple silicon for now: KaSH does not build on an Intel Mac.
-H.264, AAC and HEVC are covered by patents in many countries: whoever distributes KaSH is responsible for the patent licences that apply to them.
-
 `./gradlew :app:createDistributable` makes `KaSH.app`, in `app/build/compose/binaries/main/app`.
 The notifications of the macOS Notification Center and the launch at login only work in it.
 
@@ -98,6 +101,34 @@ scripts/install.sh                      # or `--dest /Applications`
 
 It replaces the application that is there (which comes back if the new one cannot take its place), and refuses to while that one is running.
 A bundle that you built yourself is not quarantined, so macOS does not ask anything when it opens.
+
+=== Windows
+
+The build needs Visual Studio 2022 or later with its C++ workload (_Desktop development with C++_, with the tools of the machine's CPU: ARM64, or x64, not tried yet), which brings the compiler, CMake and Ninja, and Git for Windows.
+Gradle downloads Apache Ant, Python (from python.org's NuGet packages) and the JetBrains Runtime itself.
+
+[source,powershell]
+----
+git submodule update --init --recursive
+.\gradlew.bat :app:run
+----
+
+The first build of JCEF downloads CEF and builds JCEF with Visual Studio's compiler (only JCEF in the process: the out-of-process server is not built on Windows), which takes a few minutes.
+
+`.\gradlew.bat :app:packageMsi` makes the installer, in `app/build/compose/binaries/main/msi`: it installs KaSH for the user who runs it, in `%LOCALAPPDATA%\KaSH`, with an entry in the Start menu, and without an administrator.
+An installer of a later version replaces the one that is there.
+KaSH keeps its services and settings in `%APPDATA%\KaSH`, which installing, upgrading or uninstalling never touches.
+The launch at login only works in the installed application.
+
+To build it and install it in one go:
+
+[source,powershell]
+----
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1
+----
+
+It refuses to while the installed KaSH is running.
+Nothing is signed: Windows' SmartScreen may warn about an installer downloaded from the Internet.
 
 [IMPORTANT]
 ====

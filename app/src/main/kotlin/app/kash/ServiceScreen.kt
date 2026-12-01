@@ -1,5 +1,7 @@
 package app.kash
 
+import app.kash.platform.HostSystem
+import app.kash.platform.hostSystem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -180,8 +182,13 @@ internal class PageHolder : JPanel(null) {
         page?.let(::remove)
         page = next
         if (next != null) {
-            pageSize()?.let { next.setBounds(0, 0, it.width, it.height) }
+            val size = pageSize()
+            size?.let { next.setBounds(0, 0, it.width, it.height) }
             add(next)
+            // Again once it is in the window, on Windows: JCEF's view gives Chromium its size in the screen's pixels, with the scale that it reads
+            // when it is added (addNotify), 1 until then. Given only before, a page shown for the first time had half its size at 200 % (measured:
+            // its window was the panel's size in pixels, not in points). macOS's view has no such scale.
+            if (hostSystem != HostSystem.MACOS) size?.let { next.setBounds(0, 0, it.width, it.height) }
         }
         revalidate()
         repaint()
@@ -276,12 +283,12 @@ fun MenuScope.serviceContextMenu(service: Service, tab: BrowserTab?, actions: Se
 }
 
 /** The shortcuts of the menus' actions, as their rows show them: those that [windowShortcutOf] and a page's `BrowserShortcut` read. */
-const val ZOOM_IN_SHORTCUT = "⌘+"
-const val ZOOM_OUT_SHORTCUT = "⌘−"
-const val RELOAD_SHORTCUT = "⌘R"
-const val BACK_SHORTCUT = "⌘["
-const val FORWARD_SHORTCUT = "⌘]"
-const val DEV_TOOLS_SHORTCUT = "⌥⌘I"
+val ZOOM_IN_SHORTCUT = shortcutLabel(mac = "⌘+", windows = "Ctrl++")
+val ZOOM_OUT_SHORTCUT = shortcutLabel(mac = "⌘−", windows = "Ctrl+−")
+val RELOAD_SHORTCUT = shortcutLabel(mac = "⌘R", windows = "Ctrl+R")
+val BACK_SHORTCUT = shortcutLabel(mac = "⌘[", windows = "Alt+←")
+val FORWARD_SHORTCUT = shortcutLabel(mac = "⌘]", windows = "Alt+→")
+val DEV_TOOLS_SHORTCUT = shortcutLabel(mac = "⌥⌘I", windows = "F12")
 
 /** Which text of [strings] a menu row shows: the items are built outside a composition, their text inside. */
 enum class StringsKey { UpdatePlugin, Back, Forward, Reload, Mute, Unmute, DevTools, Edit, ResetCache, Erase, Disable, Delete, OpenConversation, MarkRead, MarkReadByOpening, MarkPriority, UnmarkPriority, ZoomIn, ZoomOut, ZoomReset }

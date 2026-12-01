@@ -1,8 +1,13 @@
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.util.TreeMap
 import java.net.URI
 import java.security.MessageDigest
 import javax.inject.Inject
+import kotlin.io.path.ExperimentalPathApi
+import kotlin.io.path.deleteRecursively
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -16,6 +21,11 @@ kotlin {
 // build, but not the native libraries, and the jar calls them through JNI, so both have to come from the same commit. The commit is one of the
 // `dev` branch that has `CefRequestContext.createContext(CefRequestContextSettings, …)`, which gives each environment its own profile on disk.
 val jcefDirectory = rootProject.layout.projectDirectory.dir("jcef")
+
+// The system that builds, which is the one that JCEF is built for: macOS or Windows (the only ones KaSH runs on).
+val isWindows = System.getProperty("os.name").startsWith("Windows")
+val isMac = System.getProperty("os.name").startsWith("Mac")
+val isArm = System.getProperty("os.arch") in setOf("aarch64", "arm64")
 
 // Apache Ant, which JCEF's CMake build runs to compile and package the Java side. Downloaded and checked here rather than asked of the machine:
 // Homebrew's `ant` pulls a JDK of its own.
@@ -105,38 +115,115 @@ abstract class DownloadCef @Inject constructor(private val exec: ExecOperations)
         }
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
         check(actual == sha256.get()) { "$name has the SHA-256 $actual, not the expected ${sha256.get()}" }
-        // macOS's tar, which keeps the modes and the links of the framework. The archive has everything in `<its name>/`. What is deleted here is
-        // deleted with `rm -rf`, never deleteRecursively, which follows the links (see AGENTS.md › Running the app).
+        // The system's tar (macOS's keeps the modes and the links of the framework; Windows' is bsdtar too, and reads bzip2). The archive has
+        // everything in `<its name>/`. What is deleted here is deleted without following a link (`rm -rf`, or Path's deleteRecursively), never
+        // with File's deleteRecursively, which follows them (see AGENTS.md › Running the app).
         val extracted = temporaryDir.resolve("extracted")
-        exec.exec { commandLine("rm", "-rf", extracted.absolutePath) }
+        delete(extracted)
         extracted.mkdirs()
-        exec.exec { commandLine("tar", "-xjf", archive.absolutePath, "-C", extracted.absolutePath) }
+        // Windows' own tar (System32), not the one of Git for Windows or MSYS2 that the PATH may have first, which takes `C:` for a remote host.
+        val tar = if (isWindows) System.getenv("SystemRoot").orEmpty().ifEmpty { "C:\\Windows" } + "\\System32\\tar.exe" else "tar"
+        exec.exec { commandLine(tar, "-xjf", archive.absolutePath, "-C", extracted.absolutePath) }
         val root = extracted.resolve(distribution.name)
-        check(root.resolve("Release/Chromium Embedded Framework.framework").isDirectory) { "$name has no Release/Chromium Embedded Framework.framework" }
+        // What the build of JCEF needs of the distribution: the framework on macOS, the library on Windows.
+        val library = if (isWindows) "Release/libcef.dll" else "Release/Chromium Embedded Framework.framework"
+        check(root.resolve(library).exists()) { "$name has no $library" }
         // Gradle makes the output directory before the task runs (empty), and an earlier extraction may have left one.
-        if (distribution.exists()) exec.exec { commandLine("rm", "-rf", distribution.absolutePath) }
+        if (distribution.exists()) delete(distribution)
         check(root.renameTo(distribution)) { "Could not move $root to $distribution" }
         archive.delete()
         extracted.delete()
     }
+
+    /** Deletes [file] and what it has, without following a link. */
+    @OptIn(ExperimentalPathApi::class)
+    private fun delete(file: File) {
+        if (isWindows) {
+            if (Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS)) file.toPath().deleteRecursively()
+        } else {
+            exec.exec { commandLine("rm", "-rf", file.absolutePath) }
+        }
+    }
+
+    private val isWindows = System.getProperty("os.name").startsWith("Windows")
 }
 
 val downloadCef = tasks.register<DownloadCef>("downloadCef") {
     group = "build"
     description = "Downloads CEF with the proprietary codecs (KodeinKoders/BoCEFwPC) where the build of JCEF takes it."
     version = libs.versions.cef
-    platform = when (val arch = System.getProperty("os.arch")) {
-        "aarch64", "arm64" -> "macosarm64"
-        // BoCEFwPC has no other platform yet: add it there (platforms.json) first, then its SHA-256 below.
-        else -> error("KodeinKoders/BoCEFwPC has no build of CEF for macOS on $arch")
+    platform = when {
+        isMac && isArm -> "macosarm64"
+        isWindows && isArm -> "windowsarm64"
+        isWindows -> "windows64"
+        // BoCEFwPC has no other platform for KaSH yet (it builds Linux's, which KaSH does not run on): add it there (platforms.json) first,
+        // then its SHA-256 below.
+        else -> error("KaSH has no build of CEF for ${System.getProperty("os.name")} on ${System.getProperty("os.arch")}")
     }
     // By platform, as BoCEFwPC's release of the version publishes them. To change with the version.
     sha256 = platform.map {
         mapOf(
             "macosarm64" to "f3fd539c86b7bd0fd42220169b1573532ec1c11451e66714e28352d543486e1d",
+            "windowsarm64" to "9a1ec5d2aa96afd76096bc9f721f441ef8f1dc336619ba91336b5cb26c5151c3",
+            "windows64" to "1438d465521347c48714537c5ec4c11ee10ee3198b06c4389b73b7823e44b1e6",
         ).getValue(it)
     }
     distributionDirectory = jcefDirectory.dir(version.zip(platform) { version, platform -> "third_party/cef/cef_binary_${version}_${platform}_minimal" })
+}
+
+// Python, which JCEF's CMake build runs (tools/make_version_header.py), on Windows, which has none: the full distribution that python.org publishes
+// as a NuGet package (`pythonarm64`, `python` for x64), a zip whose `tools/` is a Python that needs no installation. Not the "embeddable" one,
+// which ignores PYTHONPATH (its `._pth` file), and so `sitecustomize.py`. macOS has the Python of the Command Line Tools.
+abstract class DownloadPython : DefaultTask() {
+    /** The NuGet package: `pythonarm64` or `python`. */
+    @get:Input
+    abstract val packageName: Property<String>
+
+    @get:Input
+    abstract val version: Property<String>
+
+    /** The SHA-256 of the package (`.nupkg`), as it was when it was pinned. */
+    @get:Input
+    abstract val sha256: Property<String>
+
+    /** Where `python.exe` is, with its `Lib`. */
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Inject
+    abstract val files: FileSystemOperations
+
+    @get:Inject
+    abstract val archives: ArchiveOperations
+
+    @TaskAction
+    fun download() {
+        val id = packageName.get()
+        val archive = temporaryDir.resolve("$id.${version.get()}.nupkg")
+        URI("https://api.nuget.org/v3-flatcontainer/$id/${version.get()}/$id.${version.get()}.nupkg").toURL().openStream().use { input ->
+            archive.outputStream().use { input.copyTo(it) }
+        }
+        val actual = MessageDigest.getInstance("SHA-256").digest(archive.readBytes()).joinToString("") { "%02x".format(it) }
+        check(actual == sha256.get()) { "${archive.name} has the SHA-256 $actual, not the expected ${sha256.get()}" }
+        files.sync {
+            from(archives.zipTree(archive)) {
+                include("tools/**")
+                eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
+                includeEmptyDirs = false
+            }
+            into(outputDirectory)
+        }
+        archive.delete()
+    }
+}
+
+val downloadPython = tasks.register<DownloadPython>("downloadPython") {
+    group = "build"
+    description = "Downloads and checks the Python that the build of JCEF runs on Windows."
+    packageName = if (isArm) "pythonarm64" else "python"
+    version = "3.13.17"
+    sha256 = if (isArm) "aaa8c60c0adffde214ebd13e19bd79289aedb6452b4883eb08a59592c008456b" else "dce409744b088f94c6e37ba41f8100c384c27e029e843237364c602d30d475e5"
+    outputDirectory = layout.buildDirectory.dir("tools/python")
 }
 
 // KaSH's fixes to JetBrains' JCEF: the files of `patches/` (made with `git -C jcef diff`), applied to the submodule's checkout before it is built,
@@ -225,6 +312,12 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
     @get:Input
     abstract val architecture: Property<String>
 
+    /** Where [DownloadPython] put Python, on Windows only (macOS has the Command Line Tools'). */
+    @get:Optional
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val pythonDirectory: DirectoryProperty
+
     /** The CMake build directory: `native/Release` has libjcef, the helpers and `jcef.jar`, `remote/Release` the out-of-process server. */
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
@@ -250,6 +343,10 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
             logger.lifecycle("Deleted the CMake cache of another JDK: $configuredJava")
             check(cache.delete()) { "Could not delete $cache" }
         }
+        if (System.getProperty("os.name").startsWith("Windows")) buildOnWindows(jdk) else buildOnMac()
+    }
+
+    private fun buildOnMac() {
         // What Homebrew installs, and the bison that it does not link (macOS has a bison 2.3, and vcpkg needs 2.7 or newer). The PATH that Gradle
         // has does not always have Homebrew's directory: it is not the one of a shell when the IDE starts Gradle.
         val path = listOf(
@@ -291,6 +388,95 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
             commandLine("ninja", "-C", buildDirectory.absolutePath)
         }
     }
+
+    /**
+     * Builds JCEF on Windows with Visual Studio's compiler, CMake and Ninja (all three come with its C++ workload: nothing to install beside it), in
+     * the environment of its `vcvarsall.bat` for the CPU of the machine, as JetBrains' `jb/tools/windows/build_native.bat` does with the Visual
+     * Studio generator. Only JCEF in the process (`JCEF_BUILD_ONLY_IN_PROCESS`): the out-of-process server, which KaSH does not use, would build
+     * Boost and Thrift with vcpkg. CMake does not run Ant on Windows (only on macOS, for its app bundle): `jcef.jar` is Ant's `jar` target, run
+     * here, into the same directory as on macOS.
+     */
+    private fun buildOnWindows(jdk: File) {
+        val arm = architecture.get() == "arm64"
+        val vcvars = visualStudio().resolve("VC/Auxiliary/Build/vcvarsall.bat")
+        check(vcvars.isFile) { "No $vcvars: building JCEF needs Visual Studio's C++ workload (Desktop development with C++), for ARM64 on an ARM64 machine" }
+        // The environment that vcvarsall.bat makes (the compiler, the SDK, Visual Studio's CMake and Ninja on the PATH), read from `set`.
+        val output = ByteArrayOutputStream()
+        exec.exec {
+            commandLine("cmd", "/c", "call \"${vcvars.absolutePath}\" ${if (arm) "arm64" else "x64"} >nul && set")
+            standardOutput = output
+        }
+        val environment = TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER)
+        output.toString().lineSequence().forEach { line ->
+            val equals = line.indexOf('=')
+            if (equals > 0) environment[line.substring(0, equals)] = line.substring(equals + 1).trimEnd('\r')
+        }
+        val pathKey = environment.keys.firstOrNull { it.equals("PATH", ignoreCase = true) } ?: "PATH"
+        val python = pythonDirectory.get().asFile
+        environment[pathKey] = listOf(antDirectory.get().dir("bin").asFile.absolutePath, python.absolutePath, environment[pathKey].orEmpty()).joinToString(";")
+        environment["JAVA_HOME"] = jdk.absolutePath
+        environment["PYTHONPATH"] = pythonPath.get().asFile.absolutePath
+        environment["PYTHON_EXECUTABLE"] = python.resolve("python.exe").absolutePath
+        environment["JCEF_BUILD_ONLY_IN_PROCESS"] = "1"
+        // What build.xml reads: the module-info for ARM64 (only for JetBrains' modular SDK, which is not built here).
+        environment["OS"] = "windows"
+        environment["TARGET_ARCH"] = architecture.get()
+        // Java looks for a program on its own PATH, not on the one that the process is given: CMake and Ninja are run by their paths.
+        val tools = listOf("cmake.exe", "ninja.exe", "cl.exe", "git.exe").associateWith { tool ->
+            environment[pathKey].orEmpty().split(";").map { File(it, tool) }.firstOrNull { it.isFile }
+        }
+        val missing = tools.filterValues { it == null }.keys
+        check(missing.isEmpty()) { "Building JCEF needs ${missing.joinToString()} on the PATH of $vcvars (Visual Studio's C++ workload, Git for Windows)" }
+        val cmake = tools.getValue("cmake.exe")!!.absolutePath
+        val ninja = tools.getValue("ninja.exe")!!.absolutePath
+        val buildDirectory = outputDirectory.get().asFile
+        exec.exec {
+            environment(environment)
+            commandLine(
+                cmake, "-G", "Ninja",
+                "-S", sourceDirectory.get().asFile.absolutePath,
+                "-B", buildDirectory.absolutePath,
+                "-DCMAKE_BUILD_TYPE=Release",
+                "-DPROJECT_ARCH=${architecture.get()}",
+                // Not the one that JCEF's CMakeLists.txt pins: the distribution with the codecs, which is there (see DownloadCef).
+                "-DCEF_VERSION=${cefVersion.get()}",
+            )
+        }
+        exec.exec {
+            environment(environment)
+            commandLine(ninja, "-C", buildDirectory.absolutePath)
+        }
+        val release = buildDirectory.resolve("native/Release")
+        exec.exec {
+            environment(environment)
+            commandLine(
+                antDirectory.get().file("bin/ant.bat").asFile.absolutePath,
+                "-buildfile", sourceDirectory.get().asFile.absolutePath,
+                "-Dout.path=${release.absolutePath}",
+                "jar",
+            )
+        }
+        // The classes that Ant compiled next to the jar, which the bundle must not take for its files.
+        listOf("org", "com", "manifest", "module-info.class", "jcef-sources.jar").forEach { name ->
+            val file = release.resolve(name)
+            if (file.isDirectory) file.deleteRecursively() else file.delete()
+        }
+    }
+
+    /** The latest Visual Studio with the C++ tools for the machine's CPU, as `vswhere` (which its installer has) finds it. */
+    private fun visualStudio(): File {
+        val vswhere = File(System.getenv("ProgramFiles(x86)") ?: "C:\\Program Files (x86)", "Microsoft Visual Studio/Installer/vswhere.exe")
+        check(vswhere.isFile) { "No $vswhere: building JCEF on Windows needs Visual Studio (2022 or later) with its C++ workload" }
+        val component = if (architecture.get() == "arm64") "Microsoft.VisualStudio.Component.VC.Tools.ARM64" else "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+        val output = ByteArrayOutputStream()
+        exec.exec {
+            commandLine(vswhere.absolutePath, "-latest", "-products", "*", "-requires", component, "-property", "installationPath")
+            standardOutput = output
+        }
+        val path = output.toString().trim()
+        check(path.isNotEmpty()) { "No Visual Studio with $component: install Visual Studio's C++ workload, with the tools for this CPU" }
+        return File(path)
+    }
 }
 
 val buildJcef = tasks.register<BuildJcef>("buildJcef") {
@@ -310,6 +496,7 @@ val buildJcef = tasks.register<BuildJcef>("buildJcef") {
     }.map { it.metadata.installationPath }
     javaHomePath = javaHome.asFile.map { it.absolutePath }
     antDirectory = downloadAnt.flatMap { it.outputDirectory }
+    if (isWindows) pythonDirectory = downloadPython.flatMap { it.outputDirectory }
     cefDistribution = downloadCef.flatMap { it.distributionDirectory }
     cefVersion = downloadCef.flatMap { it.version }
     pythonPath = layout.projectDirectory.dir("python")
@@ -327,17 +514,27 @@ val buildJcef = tasks.register<BuildJcef>("buildJcef") {
 // JetBrains' `jcef_native_bundle_mac_*` (`jb/tools/mac/create_bundle.sh`) has the framework inside `Frameworks/cef_server.app` and a symbolic link
 // to it next to the helpers. Compose's copy of the resources would follow that link and copy the 220 MB framework twice, so the out-of-process
 // server is left out and the framework is where the helpers look: BrowserEngine gives CEF that path (`--framework-dir-path`).
+// On Windows, JCefAppConfig loads `jcef.dll`, `libcef.dll` and `chrome_elf.dll` from the bundle's root, and Chromium starts `jcef_helper.exe` from
+// there (`browser_subprocess_path`); CEF finds its resources (`*.pak`, `icudtl.dat`, the V8 snapshot, `locales/`) and the libraries of its GPU
+// process (ANGLE, SwiftShader, DirectX's compilers) next to `libcef.dll`: the bundle is CMake's `native/Release` (where it copied CEF's files),
+// without what only linking and debugging use.
 val jcefBundle = tasks.register<Sync>("jcefBundle") {
     group = "build"
     description = "Lays out the JCEF native bundle that the application loads JCEF from."
     val release = buildJcef.flatMap { it.outputDirectory }
-    from(release.map { it.file("native/Release/libjcef.dylib") })
-    from(release.map { it.dir("native/Release") }) {
-        include("jcef Helper*.app/**")
-        into("Frameworks")
-    }
-    from(release.map { it.dir("native/Release/jcef_app.app/Contents/Frameworks/Chromium Embedded Framework.framework") }) {
-        into("Frameworks/Chromium Embedded Framework.framework")
+    if (isWindows) {
+        from(release.map { it.dir("native/Release") }) {
+            exclude("*.lib", "*.exp", "*.pdb", "*.ilk", "*.jar")
+        }
+    } else {
+        from(release.map { it.file("native/Release/libjcef.dylib") })
+        from(release.map { it.dir("native/Release") }) {
+            include("jcef Helper*.app/**")
+            into("Frameworks")
+        }
+        from(release.map { it.dir("native/Release/jcef_app.app/Contents/Frameworks/Chromium Embedded Framework.framework") }) {
+            into("Frameworks/Chromium Embedded Framework.framework")
+        }
     }
     into(layout.buildDirectory.dir("bundle/jcef"))
 }

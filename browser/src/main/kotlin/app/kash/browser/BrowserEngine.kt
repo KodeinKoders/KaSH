@@ -350,13 +350,19 @@ public class BrowserEngine private constructor(
             val root = realPath(profilesRoot)
 
             val config = JCefAppConfig.getInstance(bundle.toAbsolutePath().toString(), false)
-            // The framework is next to the helpers in KaSH's bundle, where they load it from, not inside `cef_server.app` where JCefAppConfig
-            // looks for it in JetBrains' bundle (see jcef-native's `jcefBundle`).
-            val framework = bundle.resolve("Frameworks").resolve("Chromium Embedded Framework.framework").toAbsolutePath()
-            require(Files.isDirectory(framework)) { "No CEF framework in $framework" }
-            val args = config.appArgs
-                .map { if (it.startsWith(FRAMEWORK_SWITCH)) "$FRAMEWORK_SWITCH$framework" else it }
-                .toTypedArray()
+            val args = if (System.getProperty("os.name").startsWith("Mac")) {
+                // The framework is next to the helpers in KaSH's bundle, where they load it from, not inside `cef_server.app` where
+                // JCefAppConfig looks for it in JetBrains' bundle (see jcef-native's `jcefBundle`).
+                val framework = bundle.resolve("Frameworks").resolve("Chromium Embedded Framework.framework").toAbsolutePath()
+                require(Files.isDirectory(framework)) { "No CEF framework in $framework" }
+                config.appArgs.map { if (it.startsWith(FRAMEWORK_SWITCH)) "$FRAMEWORK_SWITCH$framework" else it }.toTypedArray()
+            } else {
+                // Windows: libcef.dll, its resources and `jcef_helper.exe` (JCefAppConfig's `browser_subprocess_path`) are at the bundle's root.
+                require(Files.isRegularFile(bundle.resolve("libcef.dll")) || !System.getProperty("os.name").startsWith("Windows")) { "No libcef.dll in $bundle" }
+                // Chromium's own notifications off, as JCefAppConfig has them on macOS: the pages get notification-shim.js's, which KaSH
+                // shows; Chromium's would be toasts of its own, beside KaSH's.
+                config.appArgs + "--disable-notifications"
+            }
             CefApp.setIsRemoteEnabled(false)
             SystemBootstrap.setLoader(config.loader)
             CefApp.startup(args)

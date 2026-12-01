@@ -10,6 +10,8 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import app.kash.browser.BrowserShortcut
+import app.kash.platform.HostSystem
+import app.kash.platform.hostSystem
 
 // The keys of the digits, by their place (AWT's key codes on macOS: the key of 1 on an AZERTY keyboard, which types `&`, is One).
 private val DIGITS = listOf(Key.Zero, Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
@@ -43,27 +45,60 @@ class ShortcutTwins(private val clock: () -> Long = System::nanoTime) {
     }
 }
 
+/** Whether KaSH's shortcuts are macOS's (⌘), or Windows' (Ctrl), as Chrome's on each. */
+val usesCommandKey: Boolean = hostSystem == HostSystem.MACOS
+
+/**
+ * Whether [this] is a press with the shortcuts' modifier (⌘ on macOS, Ctrl elsewhere) and exactly [shift] and [alt] besides: not the other one
+ * (Ctrl on macOS, the Windows key elsewhere), nor AltGr (Ctrl and Alt on Windows), which types characters.
+ */
+fun KeyEvent.isShortcut(shift: Boolean = false, alt: Boolean = false, mac: Boolean = usesCommandKey): Boolean {
+    if (type != KeyEventType.KeyDown) return false
+    val primary = if (mac) isMetaPressed else isCtrlPressed
+    val other = if (mac) isCtrlPressed else isMetaPressed
+    return primary && !other && isShiftPressed == shift && isAltPressed == alt
+}
+
+/**
+ * The label of a shortcut, as KaSH shows it (its menus, its tooltips, the search): [mac]'s symbols (`⌘⇧K`) on macOS, [windows]' words
+ * (`Ctrl+Shift+K`) elsewhere.
+ */
+fun shortcutLabel(mac: String, windows: String): String = if (usesCommandKey) mac else windows
+
 /**
  * KaSH's shortcut of a key press in one of its windows, or null: the same as a page's (`PageShortcuts`, which takes them before the page),
- * ⇧⌘K for the search ([isSearchShortcut]), ⌘0 for the Unread tab, ⌘1 to ⌘9 for the services of the rail, ⌘+ and ⌘− for the zoom of the
- * service shown, ⌘R, ⌘[, ⌘] and ⌥⌘I for its page (reload, back, forward, the developer tools).
+ * the search's ([isSearchShortcut]), the Unread tab's and the services' of the rail (⌘0 to ⌘9, Ctrl+0 to Ctrl+9), the zoom of the service shown
+ * (⌘+ and ⌘−, Ctrl++ and Ctrl+−), and Chrome's for its page: reload (⌘R; Ctrl+R, F5), back and forward (⌘[ and ⌘]; Alt+← and Alt+→), the
+ * developer tools (⌥⌘I; Ctrl+Shift+I, F12).
  */
-fun windowShortcutOf(event: KeyEvent): BrowserShortcut? {
-    if (isSearchShortcut(event)) return BrowserShortcut.Search
+fun windowShortcutOf(event: KeyEvent, mac: Boolean = usesCommandKey): BrowserShortcut? {
+    if (isSearchShortcut(event, mac)) return BrowserShortcut.Search
+    if (event.type != KeyEventType.KeyDown) return null
     // ⌘+ (or ⌘=, with ⇧ or not) and ⌘−, as Chrome's, and the keypad's.
-    if (event.type == KeyEventType.KeyDown && event.isMetaPressed && !event.isAltPressed && !event.isCtrlPressed) {
+    if (event.isShortcut(shift = false, mac = mac) || event.isShortcut(shift = true, mac = mac)) {
         when (event.key) {
             Key.Equals, Key.Plus, Key.NumPadAdd -> return BrowserShortcut.ZoomIn
             Key.Minus, Key.NumPadSubtract -> return BrowserShortcut.ZoomOut
         }
     }
-    if (event.type != KeyEventType.KeyDown || !event.isMetaPressed || event.isShiftPressed || event.isCtrlPressed) return null
-    if (event.isAltPressed) return if (event.key == Key.I) BrowserShortcut.DevTools else null
+    if (!mac) {
+        val bare = !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed
+        val altOnly = event.isAltPressed && !event.isCtrlPressed && !event.isMetaPressed && !event.isShiftPressed
+        when {
+            bare && event.key == Key.F5 -> return BrowserShortcut.Reload
+            bare && event.key == Key.F12 -> return BrowserShortcut.DevTools
+            altOnly && event.key == Key.DirectionLeft -> return BrowserShortcut.Back
+            altOnly && event.key == Key.DirectionRight -> return BrowserShortcut.Forward
+            event.isShortcut(shift = true, mac = false) && event.key == Key.I -> return BrowserShortcut.DevTools
+        }
+    }
+    if (mac && event.isShortcut(alt = true, mac = true)) return if (event.key == Key.I) BrowserShortcut.DevTools else null
+    if (!event.isShortcut(mac = mac)) return null
     return when (val digit = DIGITS.indexOf(event.key)) {
         -1 -> when (event.key) {
             Key.R -> BrowserShortcut.Reload
-            Key.LeftBracket -> BrowserShortcut.Back
-            Key.RightBracket -> BrowserShortcut.Forward
+            Key.LeftBracket -> if (mac) BrowserShortcut.Back else null
+            Key.RightBracket -> if (mac) BrowserShortcut.Forward else null
             else -> null
         }
         0 -> BrowserShortcut.Inbox

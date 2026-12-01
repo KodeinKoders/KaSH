@@ -265,10 +265,10 @@ fun ServiceRail(model: RailModel, icons: ServiceIcons, side: RailSide, metrics: 
 private val RAIL_SPACING = 2.dp
 
 /** The Unread tab's shortcut, as its tooltip shows it. */
-const val INBOX_SHORTCUT = "⌘0"
+val INBOX_SHORTCUT = shortcutLabel(mac = "⌘0", windows = "Ctrl+0")
 
-/** The shortcut of the service at [index] of the rail (from 0), as its tooltip shows it: ⌘1 to ⌘9, none past the ninth. */
-fun serviceShortcut(index: Int): String? = if (index in 0..8) "⌘${index + 1}" else null
+/** The shortcut of the service at [index] of the rail (from 0), as its tooltip shows it: ⌘1 to ⌘9 (Ctrl+1 to Ctrl+9), none past the ninth. */
+fun serviceShortcut(index: Int): String? = if (index in 0..8) shortcutLabel(mac = "⌘${index + 1}", windows = "Ctrl+${index + 1}") else null
 
 // How long the pointer stays over a tile before its tooltip shows.
 private const val TOOLTIP_DELAY_MS = 600L
@@ -287,13 +287,13 @@ internal fun pointerAnchor(): MenuAnchor {
 }
 
 /**
- * A right click, or a click with Control (macOS's right click on a trackpad without it), which runs [onContextClick] instead of the click of
+ * A right click, or on macOS a click with Control (its right click on a trackpad without it), which runs [onContextClick] instead of the click of
  * the element.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 internal fun Modifier.onContextClick(onContextClick: () -> Unit): Modifier = onPointerEvent(PointerEventType.Press, PointerEventPass.Initial) { event ->
     val buttons = event.buttons
-    if (buttons.isSecondaryPressed || (buttons.isPrimaryPressed && event.keyboardModifiers.isCtrlPressed)) {
+    if (buttons.isSecondaryPressed || (usesCommandKey && buttons.isPrimaryPressed && event.keyboardModifiers.isCtrlPressed)) {
         event.changes.forEach { it.consume() }
         onContextClick()
     }

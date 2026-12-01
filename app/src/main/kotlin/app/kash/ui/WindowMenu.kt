@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -34,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
+import app.kash.platform.desktopIntegration
 import org.jetbrains.jewel.ui.component.DefaultMenuController
 import org.jetbrains.jewel.ui.component.LocalMenuController
 import org.jetbrains.jewel.ui.component.MenuContent
@@ -52,6 +54,12 @@ class MenuAnchor {
 
 /** The AWT window that the composition is in: what [menuAnchor] measures from. Each window of KaSH provides its own. */
 val LocalAwtWindow = staticCompositionLocalOf<java.awt.Window?> { null }
+
+/**
+ * Whether the window that the composition is in is transparent, as [app.kash.platform.DesktopIntegration.transparentWindows] said when it opened:
+ * a frame draws its margin, its shadow and its rounded corners only then, and fills an opaque window with square corners otherwise.
+ */
+val LocalTransparentWindow = staticCompositionLocalOf { true }
 
 /**
  * Whether a [WindowMenu] is open, which its button toggles. A click on the button while the menu is open first takes the focus from the menu,
@@ -109,16 +117,19 @@ fun WindowMenu(anchor: MenuAnchor, width: Dp, alignEnd: Boolean, onDismiss: () -
     val controller = remember { DefaultMenuController(onDismissRequest = { latest(); true }) }
     // As wide as its text is big (Settings › Appearance › Text size): at its width of 100 %, the longer items would be cut.
     val menuWidth = width * LocalUiScale.current
+    // Read when it opens: a window cannot become transparent once it is shown.
+    val transparent = remember { desktopIntegration.transparentWindows }
+    val margin = if (transparent) MARGIN else 0.dp
     val state = rememberWindowState(
         size = DpSize.Unspecified,
-        position = WindowPosition((if (alignEnd) anchor.right - menuWidth.value else anchor.left).dp - MARGIN, (anchor.bottom + GAP).dp - MARGIN),
+        position = WindowPosition((if (alignEnd) anchor.right - menuWidth.value else anchor.left).dp - margin, (anchor.bottom + GAP).dp - margin),
     )
     Window(
         onCloseRequest = { latest() },
         state = state,
         title = "",
         undecorated = true,
-        transparent = true,
+        transparent = transparent,
         resizable = false,
         alwaysOnTop = true,
         onPreviewKeyEvent = { event ->
@@ -147,11 +158,11 @@ fun WindowMenu(anchor: MenuAnchor, width: Dp, alignEnd: Boolean, onDismiss: () -
                 val x = if (alignEnd) anchor.right - menuWidth.value else anchor.left
                 val screen = screenAt(anchor.left.toInt(), anchor.bottom.toInt())
                 val location = if (screen == null || window.width == 0) {
-                    java.awt.Point((x - MARGIN.value).toInt(), (anchor.bottom + GAP - MARGIN.value).toInt())
+                    java.awt.Point((x - margin.value).toInt(), (anchor.bottom + GAP - margin.value).toInt())
                 } else {
                     menuLocation(
-                        (x - MARGIN.value).toInt(), (anchor.bottom + GAP - MARGIN.value).toInt(), window.width, window.height,
-                        anchor.top.toInt(), MARGIN.value.toInt(), GAP.toInt(), screen,
+                        (x - margin.value).toInt(), (anchor.bottom + GAP - margin.value).toInt(), window.width, window.height,
+                        anchor.top.toInt(), margin.value.toInt(), GAP.toInt(), screen,
                     )
                 }
                 window.setLocation(location)
@@ -164,7 +175,7 @@ fun WindowMenu(anchor: MenuAnchor, width: Dp, alignEnd: Boolean, onDismiss: () -
                 window.addComponentListener(listener)
                 onDispose { window.removeComponentListener(listener) }
             }
-            CompositionLocalProvider(LocalMenuController provides controller) {
+            CompositionLocalProvider(LocalMenuController provides controller, LocalTransparentWindow provides transparent) {
                 MenuFrame(menuWidth, content)
             }
         }
@@ -196,15 +207,17 @@ private fun screenAt(x: Int, y: Int): java.awt.Rectangle? {
 
 /**
  * The frame of the design's menus around Jewel's [MenuContent] (Jewel's menu background, a border of the controls' color, rounded corners, a shadow, in a
- * transparent margin where the shadow is drawn): MenuContent draws only the items, and Jewel's PopupMenu, which draws the rest, is not used here.
+ * transparent margin where the shadow is drawn; in an opaque window, only the background and the border, square): MenuContent draws only the
+ * items, and Jewel's PopupMenu, which draws the rest, is not used here.
  */
 @Composable
 fun MenuFrame(width: Dp, content: MenuScope.() -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    Box(Modifier.padding(MARGIN)) {
+    val transparent = LocalTransparentWindow.current
+    val shape = if (transparent) RoundedCornerShape(8.dp) else RectangleShape
+    Box(Modifier.padding(if (transparent) MARGIN else 0.dp)) {
         Box(
             Modifier.width(width)
-                .shadow(SHADOW, shape, ambientColor = Color.Black.copy(alpha = 0.28f), spotColor = Color.Black.copy(alpha = 0.28f))
+                .then(if (transparent) Modifier.shadow(SHADOW, shape, ambientColor = Color.Black.copy(alpha = 0.28f), spotColor = Color.Black.copy(alpha = 0.28f)) else Modifier)
                 // Jewel's own menu background: its items are drawn on it (white in the light theme), and would be white blocks on the design's panel.
                 .background(LocalMenuStyle.current.colors.background, shape)
                 .border(1.dp, Kash.colors.control, shape)

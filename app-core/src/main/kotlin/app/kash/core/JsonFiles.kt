@@ -69,7 +69,9 @@ internal class JsonFile<T>(
     fun load(): T {
         if (!Files.exists(path)) return empty()
         return try {
-            val element = JSON.parseToJsonElement(Files.readString(path))
+            // Without the byte order mark that Windows' tools write at the start of a UTF-8 file (Notepad, PowerShell's Set-Content): it is
+            // no JSON, and the whole file was set aside for it.
+            val element = JSON.parseToJsonElement(Files.readString(path).removePrefix("\uFEFF"))
             val written = ((element as? JsonObject)?.get("version") as? JsonPrimitive)?.intOrNull
             if (version != null && written != null && written > version) {
                 logger.warn("{} was written by a later version of KaSH (its version {}, this one's {}): read as this one can", path.fileName, written, version)

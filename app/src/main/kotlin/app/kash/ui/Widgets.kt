@@ -169,11 +169,27 @@ fun KeyCap(label: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** A shortcut, a [KeyCap] per key: `⌘⇧K` is `⌘`, `⇧` and `K`. */
+/** A shortcut, a [KeyCap] per key ([shortcutKeys]): `⌘⇧K` is `⌘`, `⇧` and `K`, `Ctrl+Shift+K` is `Ctrl`, `Shift` and `K`. */
 @Composable
 fun Shortcut(keys: String, modifier: Modifier = Modifier) {
-    val modifiers = keys.takeWhile { it in "⌘⌥⇧⌃" }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-        (modifiers.map { it.toString() } + keys.drop(modifiers.length)).filter { it.isNotEmpty() }.forEach { KeyCap(it) }
+        shortcutKeys(keys).forEach { KeyCap(it) }
     }
+}
+
+// The modifiers of Windows' shortcuts, as their labels write them, before a `+`.
+private val WINDOWS_MODIFIERS = listOf("Ctrl+", "Shift+", "Alt+", "Win+")
+
+/** The keys of a shortcut's label: macOS's symbols one by one (`⌘⇧K`), or Windows' words between their `+` (`Ctrl+Shift+K`, `Ctrl++`). */
+fun shortcutKeys(keys: String): List<String> {
+    val symbols = keys.takeWhile { it in "⌘⌥⇧⌃" }
+    if (symbols.isNotEmpty()) return (symbols.map { it.toString() } + keys.drop(symbols.length)).filter { it.isNotEmpty() }
+    val result = mutableListOf<String>()
+    var rest = keys
+    while (true) {
+        val modifier = WINDOWS_MODIFIERS.firstOrNull { rest.startsWith(it) && rest.length > it.length } ?: break
+        result += modifier.dropLast(1)
+        rest = rest.drop(modifier.length)
+    }
+    return result + listOf(rest).filter { it.isNotEmpty() }
 }

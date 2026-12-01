@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,7 +75,10 @@ import app.kash.core.SearchEntry
 import app.kash.core.SearchMatch
 import app.kash.core.SearchSection
 import app.kash.core.UnreadCount
+import app.kash.platform.desktopIntegration
 import app.kash.ui.CountPill
+import app.kash.ui.LocalTransparentWindow
+import app.kash.ui.LocalUiScale
 import app.kash.ui.UiScaled
 import app.kash.ui.uiScaleFactor
 import app.kash.ui.Kash
@@ -91,18 +95,16 @@ import java.awt.event.WindowFocusListener
 import javax.swing.RootPaneContainer
 
 /** The shortcut of the search, as it is shown: `BrowserShortcut.Search` in a page, [isSearchShortcut] elsewhere. */
-const val SEARCH_SHORTCUT = "⌘⇧K"
+val SEARCH_SHORTCUT = shortcutLabel(mac = "⌘⇧K", windows = "Ctrl+Shift+K")
 
 /** The search's shortcut that marks the selected line's contact as priority, or not any more ([isPriorityShortcut]). */
-const val PRIORITY_SHORTCUT = "⌘D"
+val PRIORITY_SHORTCUT = shortcutLabel(mac = "⌘D", windows = "Ctrl+D")
 
-/** Whether [event] is ⌘D, which marks the selected line's contact as priority in the search, or not any more. */
-fun isPriorityShortcut(event: KeyEvent): Boolean =
-    event.type == KeyEventType.KeyDown && event.key == Key.D && event.isMetaPressed && !event.isShiftPressed && !event.isAltPressed && !event.isCtrlPressed
+/** Whether [event] is ⌘D (Ctrl+D on Windows), which marks the selected line's contact as priority in the search, or not any more. */
+fun isPriorityShortcut(event: KeyEvent, mac: Boolean = usesCommandKey): Boolean = event.key == Key.D && event.isShortcut(mac = mac)
 
-/** Whether [event] is the search's shortcut, ⌘⇧K, in a window of KaSH (a page has its own: `BrowserShortcut.Search`). */
-fun isSearchShortcut(event: KeyEvent): Boolean =
-    event.type == KeyEventType.KeyDown && event.key == Key.K && event.isMetaPressed && event.isShiftPressed && !event.isAltPressed && !event.isCtrlPressed
+/** Whether [event] is the search's shortcut, ⌘⇧K (Ctrl+Shift+K on Windows), in a window of KaSH (a page has its own: `BrowserShortcut.Search`). */
+fun isSearchShortcut(event: KeyEvent, mac: Boolean = usesCommandKey): Boolean = event.key == Key.K && event.isShortcut(shift = true, mac = mac)
 
 /**
  * The field of the title bar that opens the search, as KaTTY's opens its palette: it looks like a text field, and the pointer says so, although
@@ -130,7 +132,9 @@ fun SearchField(onClick: () -> Unit, modifier: Modifier = Modifier) {
 /**
  * The search of the contacts and topics of every service, over the main window ([owner]): a window of its own, since a service's page is a native
  * view that is drawn over anything that Compose draws in the main window. It covers the main window with a veil, under which the card is, as
- * KaTTY's palette. It closes on a click on the veil, Escape, ⌘⇧K, when it loses the focus, and when a line is opened ([onOpen]).
+ * KaTTY's palette. It closes on a click on the veil, Escape, ⌘⇧K, when it loses the focus, and when a line is opened ([onOpen]). When windows
+ * cannot be transparent ([app.kash.platform.DesktopIntegration.transparentWindows]), the window is only the card, square, at its place, without
+ * the veil, as tall as its list can be; a click out of it takes its focus, which closes it.
  */
 @Composable
 fun SearchWindow(
@@ -144,16 +148,29 @@ fun SearchWindow(
         val origin = pane?.let { runCatching { it.locationOnScreen }.getOrNull() }
         if (pane == null || origin == null) null else java.awt.Rectangle(origin.x, origin.y, pane.width, pane.height)
     }
+    // Read when it opens: a window cannot become transparent once it is shown.
+    val transparent = remember { desktopIntegration.transparentWindows }
+    // The card alone: its field, its list at its tallest and its footer (both as tall as their text is big), at most what the content has under
+    // the card's place.
+    val cardHeight = (CARD_FIELD + CARD_FOOTER) * LocalUiScale.current + CARD_LIST + 1.dp
     val state = rememberWindowState(
-        size = if (bounds == null) DpSize(720.dp, 560.dp) else DpSize(bounds.width.dp, bounds.height.dp),
-        position = if (bounds == null) WindowPosition(Alignment.Center) else WindowPosition(bounds.x.dp, bounds.y.dp),
+        size = when {
+            transparent -> if (bounds == null) DpSize(720.dp, 560.dp) else DpSize(bounds.width.dp, bounds.height.dp)
+            bounds == null -> DpSize(CARD_WIDTH, cardHeight)
+            else -> DpSize(minOf(CARD_WIDTH, bounds.width.dp - CARD_SIDE * 2), minOf(cardHeight, bounds.height.dp - CARD_TOP - CARD_BOTTOM))
+        },
+        position = when {
+            bounds == null -> WindowPosition(Alignment.Center)
+            transparent -> WindowPosition(bounds.x.dp, bounds.y.dp)
+            else -> WindowPosition(bounds.x.dp + (bounds.width.dp - minOf(CARD_WIDTH, bounds.width.dp - CARD_SIDE * 2)) / 2, bounds.y.dp + CARD_TOP)
+        },
     )
     Window(
         onCloseRequest = { latest() },
         state = state,
         title = strings.searchLabel,
         undecorated = true,
-        transparent = true,
+        transparent = transparent,
         resizable = false,
         alwaysOnTop = true,
         onPreviewKeyEvent = { event ->
@@ -175,7 +192,9 @@ fun SearchWindow(
                 window.addWindowFocusListener(listener)
                 onDispose { window.removeWindowFocusListener(listener) }
             }
-            SearchContent(entries, icons, onOpen, onDismiss, priority)
+            CompositionLocalProvider(LocalTransparentWindow provides transparent) {
+                SearchContent(entries, icons, onOpen, onDismiss, priority)
+            }
         }
     }
 }
@@ -227,7 +246,8 @@ fun SearchContent(
             KeyCap("esc")
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.line))
-        LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).padding(horizontal = 6.dp, vertical = 4.dp), state = listState) {
+        // In an opaque window, the card is the window's height, and the list takes what the field and the footer leave.
+        LazyColumn(Modifier.weight(1f, fill = !LocalTransparentWindow.current).heightIn(max = CARD_LIST - 8.dp).padding(horizontal = 6.dp, vertical = 4.dp), state = listState) {
             if (matches.isEmpty()) {
                 item {
                     Text(if (text.isBlank()) s.searchNothingYet else s.searchNoMatch(text.trim()), Modifier.padding(12.dp), color = colors.muted)
@@ -269,13 +289,30 @@ fun SearchContent(
     }
 }
 
+// The card's place under the main window's top, its margins, its widest, and the parts of its height: the field's and the footer's least heights
+// (`heightIn(min = …)`), and its list's most, with its padding.
+private val CARD_TOP = 90.dp
+private val CARD_BOTTOM = 24.dp
+private val CARD_SIDE = 24.dp
+private val CARD_WIDTH = 640.dp
+private val CARD_FIELD = 52.dp
+private val CARD_FOOTER = 36.dp
+private val CARD_LIST = 428.dp
+
 // The index [delta] lines after [index], round a list of [size] lines.
 private fun stepped(index: Int, delta: Int, size: Int): Int = if (size == 0) 0 else Math.floorMod(index + delta, size)
 
-/** The veil over the main window and the card on it, at the top, as KaTTY's palette's. */
+/** The veil over the main window and the card on it, at the top, as KaTTY's palette's; in an opaque window, the card alone, square. */
 @Composable
 private fun SearchFrame(description: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val colors = Kash.colors
+    if (!LocalTransparentWindow.current) {
+        Column(
+            Modifier.fillMaxSize().background(colors.card).border(1.dp, colors.divider).semantics { contentDescription = description },
+            content = content,
+        )
+        return
+    }
     val card = RoundedCornerShape(12.dp)
     Box(
         // The window's corners are rounded: the veil too.
@@ -284,7 +321,7 @@ private fun SearchFrame(description: String, onDismiss: () -> Unit, content: @Co
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
-            Modifier.padding(top = 90.dp, bottom = 24.dp, start = 24.dp, end = 24.dp).widthIn(max = 640.dp).fillMaxWidth()
+            Modifier.padding(top = CARD_TOP, bottom = CARD_BOTTOM, start = CARD_SIDE, end = CARD_SIDE).widthIn(max = CARD_WIDTH).fillMaxWidth()
                 .shadow(24.dp, card).clip(card).background(colors.card).border(1.dp, colors.divider, card)
                 // A click on the card is not one on the veil.
                 .clickable(interactionSource = null, indication = null) {}

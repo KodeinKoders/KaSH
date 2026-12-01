@@ -29,4 +29,24 @@ class KashDirectoriesTest {
         assertEquals(null, directories.serviceIcon(ServiceId("../state.json")))
         assertEquals(null, directories.serviceIcon(ServiceId("")))
     }
+
+    private val home = Paths.get("home")
+
+    @Test
+    fun macOsKeepsItsFilesInApplicationSupport() {
+        assertEquals(home.resolve("Library").resolve("Application Support").resolve("KaSH"), KashDirectories.defaultSupport("Mac OS X", home) { null })
+    }
+
+    @Test
+    fun windowsKeepsItsFilesInTheRoamingFolderNotWhereItIsInstalled() {
+        val appData = Paths.get("roaming")
+        assertEquals(appData.resolve("KaSH"), KashDirectories.defaultSupport("Windows 11", home) { if (it == "APPDATA") appData.toString() else null })
+        assertEquals(home.resolve("AppData").resolve("Roaming").resolve("KaSH"), KashDirectories.defaultSupport("Windows 11", home) { null })
+    }
+
+    @Test
+    fun otherSystemsFollowXdg() {
+        assertEquals(home.resolve(".local").resolve("share").resolve("KaSH"), KashDirectories.defaultSupport("Linux", home) { null })
+        assertEquals(Paths.get("data").resolve("KaSH"), KashDirectories.defaultSupport("Linux", home) { if (it == "XDG_DATA_HOME") "data" else null })
+    }
 }

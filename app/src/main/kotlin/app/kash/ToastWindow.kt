@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
@@ -38,9 +40,10 @@ import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import app.kash.core.UnreadCount
-import app.kash.macos.MacosWindows
+import app.kash.platform.desktopIntegration
 import app.kash.ui.CountPill
 import app.kash.ui.UiScaled
+import app.kash.ui.LocalTransparentWindow
 import app.kash.ui.LocalUiScale
 import app.kash.ui.uiScaleFactor
 import app.kash.ui.Kash
@@ -56,9 +59,12 @@ import java.awt.GraphicsEnvironment
 private val TOAST_WIDTH = 360.dp
 private val TOAST_HEIGHT = 76.dp
 private val TOAST_GAP = 8.dp
+
+// Between two notifications: none in an opaque window.
+private fun toastGap(transparent: Boolean) = if (transparent) TOAST_GAP else 0.dp
 private val SCREEN_MARGIN = 12.dp
 
-// The title of the notifications' window, which no one sees (it has no title bar), and which tells it to AppKit (MacosWindows.makeNonactivating).
+// The title of the notifications' window, which no one sees (it has no title bar), and which tells it to the system (makeNonactivating).
 private const val TOAST_TITLE = "KaSH notifications"
 
 /**
@@ -69,7 +75,8 @@ private const val TOAST_TITLE = "KaSH notifications"
  * macOS brings an application to the front at a click on any of its windows, the click on a cross too, but a panel that does not activate it
  * (`NSWindowStyleMaskNonactivatingPanel`), which AWT does not make (its `POPUP` windows are normal ones, measured): the window is a utility one
  * (`Window.Type.UTILITY`, which AWT makes an `NSPanel`; set before it is shown, in [SwingWindow]'s `init`: AWT refuses it afterwards), which
- * [MacosWindows.makeNonactivating] makes one once it is open, by its title.
+ * `makeNonactivating` makes one once it is open, by its title. On Windows, it is a window that a click does not activate (`WS_EX_NOACTIVATE`) and
+ * that the taskbar does not show.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -79,7 +86,9 @@ fun ToastWindow(notifier: Notifier, icons: ServiceIcons) {
     val screen = GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds
     // As tall as their text is big (Settings › Appearance › Text size): the window is made outside them, from the scale itself.
     val toastHeight = TOAST_HEIGHT * LocalUiScale.current
-    val height = toastHeight * toasts.size + TOAST_GAP * (toasts.size - 1)
+    // Read when it opens (it is open while there are notifications): a window cannot become transparent once it is shown.
+    val transparent = remember { desktopIntegration.transparentWindows }
+    val height = toastHeight * toasts.size + toastGap(transparent) * (toasts.size - 1)
     val state = rememberWindowState(
         position = WindowPosition((screen.x + screen.width).dp - TOAST_WIDTH - SCREEN_MARGIN, screen.y.dp + SCREEN_MARGIN),
         size = DpSize(TOAST_WIDTH, height),
@@ -90,23 +99,25 @@ fun ToastWindow(notifier: Notifier, icons: ServiceIcons) {
         state = state,
         title = TOAST_TITLE,
         decoration = WindowDecoration.Undecorated(),
-        transparent = true,
+        transparent = transparent,
         resizable = false,
         focusable = false,
         alwaysOnTop = true,
         init = { window ->
             window.type = java.awt.Window.Type.UTILITY
             window.addWindowListener(object : java.awt.event.WindowAdapter() {
-                override fun windowOpened(e: java.awt.event.WindowEvent) = MacosWindows.makeNonactivating(TOAST_TITLE)
+                override fun windowOpened(e: java.awt.event.WindowEvent) = desktopIntegration.makeNonactivating(TOAST_TITLE)
             })
         },
     ) {
         // The size of the text that Settings › Appearance gives, inside the window (UiScaled).
         UiScaled {
-            ToastContent(
-                toasts, icons, notifier::countOf, onClick = { notifier.clicked(it.key) }, onClose = { notifier.dismiss(it.key) },
-                markReadOf = notifier::markReadOf, onMarkRead = { notifier.markRead(it.key) },
-            )
+            CompositionLocalProvider(LocalTransparentWindow provides transparent) {
+                ToastContent(
+                    toasts, icons, notifier::countOf, onClick = { notifier.clicked(it.key) }, onClose = { notifier.dismiss(it.key) },
+                    markReadOf = notifier::markReadOf, onMarkRead = { notifier.markRead(it.key) },
+                )
+            }
         }
     }
 }
@@ -141,12 +152,15 @@ internal fun ToastContent(
     toasts: List<Toast>, icons: ServiceIcons, countOf: (Toast) -> Int, onClick: (Toast) -> Unit, onClose: (Toast) -> Unit,
     markReadOf: (Toast) -> MarkRead? = { null }, onMarkRead: (Toast) -> Unit = {},
 ) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(TOAST_GAP)) {
+    // In an opaque window (LocalTransparentWindow), square and one against the other: what is between them and out of their corners would be black.
+    val transparent = LocalTransparentWindow.current
+    val shape = if (transparent) RoundedCornerShape(10.dp) else RectangleShape
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(toastGap(transparent))) {
         for (toast in toasts) {
             Row(
                 Modifier.fillMaxWidth().height(TOAST_HEIGHT * uiScaleFactor())
-                    .background(Kash.colors.panel, RoundedCornerShape(10.dp))
-                    .border(1.dp, Kash.colors.control, RoundedCornerShape(10.dp))
+                    .background(Kash.colors.panel, shape)
+                    .border(1.dp, Kash.colors.control, shape)
                     .clickable { onClick(toast) }
                     .padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

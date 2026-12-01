@@ -16,9 +16,10 @@ import app.kash.core.Service
 import app.kash.core.ServiceId
 import app.kash.core.ServiceUnread
 import app.kash.core.Settings
-import app.kash.macos.MacosNotifications
-import app.kash.macos.MarkReadButton
-import app.kash.macos.inAppBundle
+import app.kash.platform.HostSystem
+import app.kash.platform.MarkReadButton
+import app.kash.platform.hostSystem
+import app.kash.platform.desktopIntegration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,9 @@ import java.awt.Toolkit
 import javax.swing.SwingUtilities
 
 private val logger = LoggerFactory.getLogger(Notifier::class.java)
+
+// The system's notifications: macOS's Notification Center, Windows' toasts.
+private val systemNotifications get() = desktopIntegration.notifications
 
 /** How long a notification of KaSH's own window stays, when it is temporary ([Settings.notificationDuration]). */
 private const val TOAST_DURATION_MS = 6_000L
@@ -58,7 +62,7 @@ private class Group(var latest: String, var received: Int, var fromWorker: Boole
 
 /**
  * Shows the notifications that the pages send (see `notification-shim.js`), when [NotificationPolicy] allows them, as the settings say
- * ([Settings.notificationStyle]): in KaSH's own window ([ToastWindow]), or in macOS's Notification Center, which only KaSH.app has (KaSH's own
+ * ([Settings.notificationStyle]): in KaSH's own window ([ToastWindow]), or in the system's (macOS's Notification Center, which only KaSH.app has; Windows' toasts) (KaSH's own
  * window otherwise, `./gradlew :app:run`). Clicking one shows its service and gives the click to the page.
  */
 class Notifier(private val model: KashModel, private val icons: ServiceIcons? = null) {
@@ -91,7 +95,7 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
 
     init {
         val system = usesSystem(model.settings)
-        logger.info("Notifications are shown {}", if (system) "by the Notification Center" else "in KaSH's own window")
+        logger.info("Notifications are shown {}", if (system) "by the system (Notification Center, toasts)" else "in KaSH's own window")
         model.onPageNotification = ::received
         model.onPluginUpdate = ::pluginUpdate
         // A contact's notification goes away once its conversation is read: by what the services whose page said it have unread, not those
@@ -107,7 +111,7 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
     // The notifications of the last launches that the Notification Center still shows: those whose conversation was read meanwhile go, the others
     // are followed as this launch's.
     private suspend fun restoreDelivered() {
-        val delivered = withContext(Dispatchers.IO) { MacosNotifications.delivered() } ?: return logger.debug("The Notification Center did not say what it shows")
+        val delivered = withContext(Dispatchers.IO) { systemNotifications.delivered() } ?: return logger.debug("The Notification Center did not say what it shows")
         val restored = delivered.filter { key -> key !in groups && !key.startsWith("$TEST_KEY|") && !key.startsWith("$PLUGIN_KEY|") }
         // What a service has unread only once it said it since the launch: one that has not (still loading, disabled, its plugin failing) is
         // not taken for one that has nothing, and its notifications wait for it.
@@ -117,7 +121,7 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
             val service = NotificationReads.serviceOf(key)
             reads.restored(key, unread[service]?.takeIf { service in reporting }, serviceThere = model.service(service) != null)
         }
-        over.forEach(MacosNotifications::remove)
+        over.forEach(systemNotifications::remove)
         logger.debug("Notifications of the last launch: {} shown, {} read meanwhile", restored.size, over.size)
         saveReads()
     }
@@ -161,7 +165,7 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
         reads.forget(key)
         toasts.removeAll { it.key == key }
         // Also when the notifications are KaSH's own now: the Notification Center may show one from before.
-        if (systemStarted) MacosNotifications.remove(key)
+        if (systemStarted) systemNotifications.remove(key)
     }
 
     /**
@@ -176,10 +180,10 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
         show("$PLUGIN_KEY|${manifest.id}", null, title, "KaSH", strings.pluginUpdateBody, settings.sound, usesSystem(settings), settings.notificationDuration)
     }
 
-    /** Whether a notification goes to the Notification Center with [settings]: they say so, and KaSH is an application bundle (KaSH.app). */
+    /** Whether a notification goes to the system's with [settings]: they say so, and the system's can be used (on macOS, KaSH.app only). */
     private fun usesSystem(settings: Settings): Boolean {
-        if (settings.notificationStyle != NotificationStyle.SYSTEM || !inAppBundle) return false
-        if (!systemStarted) systemStarted = MacosNotifications.start { key -> SwingUtilities.invokeLater { clicked(key) } }
+        if (settings.notificationStyle != NotificationStyle.SYSTEM || !systemNotifications.available) return false
+        if (!systemStarted) systemStarted = systemNotifications.start { key -> SwingUtilities.invokeLater { clicked(key) } }
         return systemStarted
     }
 
@@ -188,7 +192,7 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
      * applied yet), whether or not they let the services notify: to see that notifications work, and what they look like.
      */
     fun test(settings: Settings, title: String, body: String) {
-        logger.info("Test notification, shown {}", if (usesSystem(settings)) "by the Notification Center" else "in KaSH's own window")
+        logger.info("Test notification, shown {}", if (usesSystem(settings)) "by the system (Notification Center, toasts)" else "in KaSH's own window")
         // A key of its own each time: the Notification Center replaces a notification of the same identifier.
         show("$TEST_KEY|${System.currentTimeMillis()}", null, title, "KaSH", body, settings.sound, usesSystem(settings), settings.notificationDuration)
     }
@@ -269,7 +273,7 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
     private fun titleMarkRead() {
         val strings = stringsOf(model.settings.language)
         if (markReadLanguage == strings.code) return
-        MacosNotifications.setMarkReadTitles(strings.markRead, strings.markReadByOpening)
+        systemNotifications.setMarkReadTitles(strings.markRead, strings.markReadByOpening)
         markReadLanguage = strings.code
     }
 
@@ -305,7 +309,7 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
                 MarkRead.DIRECT -> MarkReadButton.DIRECT
                 MarkRead.BY_OPENING -> MarkReadButton.BY_OPENING
             }
-            MacosNotifications.post("$key\u001E${System.nanoTime()}", key, title, subtitle, body, sound, button, service?.let(::thumbnailOf))
+            systemNotifications.post("$key\u001E${System.nanoTime()}", key, title, subtitle, body, sound, button, service?.let(::thumbnailOf))
         } else {
             // A new notification of the same contact replaces the one before, as the Notification Center does.
             val toast = Toast(key, service, title, body, received)
@@ -327,20 +331,27 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
         }
     }
 
-    // The icon of [service] as a PNG file of its own (macOS moves it into its store): the thumbnail of its notification in the Notification
-    // Center; null when its tile draws no image.
+    // The icon of [service] as a PNG file: the thumbnail of its notification in the system's; null when its tile draws no image. A file of its own
+    // on macOS, which moves it into its store; on Windows, which reads it whenever it shows the notification (in its notification center too),
+    // the service's, which stays where it is (written again with each notification: the icon may have changed).
     private fun thumbnailOf(service: Service): java.nio.file.Path? {
         val picture = icons?.pictureOf(service) ?: return null
         return runCatching {
             val png = org.jetbrains.skia.Image.makeFromBitmap(picture.asSkiaBitmap()).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)?.bytes ?: return null
-            java.nio.file.Files.createTempFile("kash-notification-", ".png").also { java.nio.file.Files.write(it, png) }
+            val file = if (hostSystem == HostSystem.WINDOWS) {
+                val directory = java.nio.file.Files.createDirectories(java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "kash-notification-icons"))
+                directory.resolve("${service.id.value}.png")
+            } else {
+                java.nio.file.Files.createTempFile("kash-notification-", ".png")
+            }
+            file.also { java.nio.file.Files.write(it, png) }
         }.onFailure { logger.warn("The icon of a notification cannot be written", it) }.getOrNull()
     }
 
     /** The notification [key] was clicked: its service is shown, and its page given the click (a messaging service opens the conversation). */
     fun clicked(key: String) {
         // The button "Mark as read" of the Notification Center's.
-        if (key.startsWith(MacosNotifications.MARK_READ_PREFIX)) return markRead(key.removePrefix(MacosNotifications.MARK_READ_PREFIX))
+        if (key.startsWith(systemNotifications.markReadPrefix)) return markRead(key.removePrefix(systemNotifications.markReadPrefix))
         // Its conversation, as the plugin lists it, before what is known of the notification goes: the one that KaSH opens when the page does not
         // have the notification any more.
         val conversation = conversationOf(key)?.second?.id

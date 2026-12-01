@@ -27,14 +27,15 @@ import kotlin.test.assertEquals
 
 class ShortcutsTest {
     // The shortcuts that the keys pressed in a focused view give, as the main window reads them.
-    private fun shortcutsOf(keys: KeyInjectionScope.() -> Unit): List<BrowserShortcut> {
+    // macOS's (⌘) unless [mac] is false (Windows': Ctrl), whatever system runs the tests.
+    private fun shortcutsOf(mac: Boolean = true, keys: KeyInjectionScope.() -> Unit): List<BrowserShortcut> {
         val found = mutableListOf<BrowserShortcut>()
         runComposeUiTest {
             setContent {
                 val focus = remember { FocusRequester() }
                 Box(
                     Modifier.size(10.dp).testTag("view").focusRequester(focus).focusable()
-                        .onPreviewKeyEvent { event -> windowShortcutOf(event)?.also { found += it } != null },
+                        .onPreviewKeyEvent { event -> windowShortcutOf(event, mac)?.also { found += it } != null },
                 )
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
@@ -90,6 +91,46 @@ class ShortcutsTest {
             withKeyDown(Key.MetaLeft) { pressKey(Key.A) }
             withKeyDown(Key.MetaLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.R) } }
             withKeyDown(Key.MetaLeft) { withKeyDown(Key.AltLeft) { pressKey(Key.R) } }
+        }
+        assertEquals(emptyList(), found)
+    }
+
+    @Test
+    fun windowsShortcutsAreCtrlsAndChromes() {
+        val found = shortcutsOf(mac = false) {
+            withKeyDown(Key.CtrlLeft) {
+                pressKey(Key.Zero)
+                pressKey(Key.One)
+                pressKey(Key.Equals)
+                pressKey(Key.Minus)
+                pressKey(Key.R)
+            }
+            withKeyDown(Key.CtrlLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.K) } }
+            withKeyDown(Key.CtrlLeft) { withKeyDown(Key.ShiftLeft) { pressKey(Key.I) } }
+            pressKey(Key.F5)
+            pressKey(Key.F12)
+            withKeyDown(Key.AltLeft) {
+                pressKey(Key.DirectionLeft)
+                pressKey(Key.DirectionRight)
+            }
+        }
+        assertEquals(
+            listOf(
+                BrowserShortcut.Inbox, BrowserShortcut.Service(0), BrowserShortcut.ZoomIn, BrowserShortcut.ZoomOut, BrowserShortcut.Reload,
+                BrowserShortcut.Search, BrowserShortcut.DevTools, BrowserShortcut.Reload, BrowserShortcut.DevTools, BrowserShortcut.Back,
+                BrowserShortcut.Forward,
+            ),
+            found,
+        )
+    }
+
+    @Test
+    fun onWindowsTheWindowsKeyAndAltGrAreNotCtrl() {
+        val found = shortcutsOf(mac = false) {
+            withKeyDown(Key.MetaLeft) { pressKey(Key.One) }
+            // AltGr: Ctrl and Alt, which types `@` or `[` on an AZERTY keyboard.
+            withKeyDown(Key.CtrlLeft) { withKeyDown(Key.AltRight) { pressKey(Key.Zero) } }
+            withKeyDown(Key.CtrlLeft) { pressKey(Key.LeftBracket) }
         }
         assertEquals(emptyList(), found)
     }

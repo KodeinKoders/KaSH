@@ -52,9 +52,12 @@ val buildMacosLibrary = tasks.register<BuildMacosLibrary>("buildMacosLibrary") {
     library = layout.buildDirectory.file("native/libkash_macos.dylib")
 }
 
-// The library is in the jar, next to the classes that load it (MacosLibrary extracts it).
-tasks.processResources {
-    from(buildMacosLibrary) { into("app/kash/macos") }
+// The library is in the jar, next to the classes that load it (MacosLibrary extracts it). Only built on macOS, which has clang and AppKit: elsewhere
+// the jar has none, and every function of this module does nothing (MacosLibrary finds no library).
+if (System.getProperty("os.name").startsWith("Mac")) {
+    tasks.processResources {
+        from(buildMacosLibrary) { into("app/kash/macos") }
+    }
 }
 
 dependencies {

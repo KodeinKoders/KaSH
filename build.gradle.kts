@@ -16,12 +16,26 @@ val commitsBefore = providers.exec {
 
 // A working tree with changes that are not committed (modified, staged or new files that git does not ignore) is the next commit: its patch number
 // is one more, so that a build before the commit and one after it have the same version. What changes inside the jcef submodule is not a change of
-// this repository (its build writes there); moving it to another commit is. Only "clean" or "dirty" is printed, so that editing a file that was
-// already changed does not make the configuration cache miss: only a tree that becomes clean or dirty does.
-val uncommitted = providers.exec {
-    commandLine("sh", "-c", """[ -z "$(git status --porcelain --ignore-submodules=dirty 2>/dev/null)" ] && echo clean || echo dirty""")
-    isIgnoreExitValue = true
-}.standardOutput.asText.map { it.trim() == "dirty" }
+// this repository (its build writes there); moving it to another commit is. A value source, whose result only is what the configuration cache
+// compares: editing a file that was already changed does not make it miss, only a tree that becomes clean or dirty does. Not `sh -c`, which
+// Windows does not have.
+abstract class UncommittedChanges : ValueSource<Boolean, ValueSourceParameters.None> {
+    @get:javax.inject.Inject
+    abstract val exec: ExecOperations
+
+    override fun obtain(): Boolean {
+        val output = java.io.ByteArrayOutputStream()
+        val result = exec.exec {
+            commandLine("git", "status", "--porcelain", "--ignore-submodules=dirty")
+            standardOutput = output
+            errorOutput = java.io.OutputStream.nullOutputStream()
+            isIgnoreExitValue = true
+        }
+        return result.exitValue == 0 && output.toString().isNotBlank()
+    }
+}
+
+val uncommitted = providers.of(UncommittedChanges::class.java) {}
 
 allprojects {
     group = "app.kash"

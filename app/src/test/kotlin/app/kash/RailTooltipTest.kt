@@ -25,10 +25,10 @@ import kotlin.test.assertNull
 class RailTooltipTest {
     @Test
     fun theFirstNineServicesHaveTheirShortcut() {
-        assertEquals("⌘1", serviceShortcut(0))
-        assertEquals("⌘9", serviceShortcut(8))
+        assertEquals(shortcutLabel(mac = "⌘1", windows = "Ctrl+1"), serviceShortcut(0))
+        assertEquals(shortcutLabel(mac = "⌘9", windows = "Ctrl+9"), serviceShortcut(8))
         assertNull(serviceShortcut(9))
-        assertEquals("⌘0", INBOX_SHORTCUT)
+        assertEquals(shortcutLabel(mac = "⌘0", windows = "Ctrl+0"), INBOX_SHORTCUT)
     }
 
     @Test

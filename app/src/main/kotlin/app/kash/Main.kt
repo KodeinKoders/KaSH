@@ -24,8 +24,9 @@ import app.kash.core.ThemeMode
 import app.kash.core.WindowFile
 import app.kash.core.WindowGeometry
 import app.kash.core.deleteClosedProfiles
-import app.kash.macos.inAppBundle
-import app.kash.macos.macosLibraryLoaded
+import app.kash.platform.HostSystem
+import app.kash.platform.desktopIntegration
+import app.kash.platform.hostSystem
 import app.kash.ui.KashTheme
 import app.kash.ui.LocalUiScale
 import app.kash.ui.UiScaled
@@ -43,7 +44,6 @@ import org.jetbrains.skiko.SystemTheme
 import org.jetbrains.skiko.currentSystemTheme
 import org.slf4j.LoggerFactory
 import java.awt.Desktop
-import java.awt.Taskbar
 import java.awt.desktop.QuitResponse
 import java.nio.channels.FileChannel
 import java.nio.channels.FileLock
@@ -67,6 +67,7 @@ fun main() {
     // Before anything uses AWT: the menu bar of macOS is named by what this says when it starts.
     nameApplication()
     logger.info("KaSH runs on {} {} in {}", System.getProperty("java.vendor"), System.getProperty("java.runtime.version"), System.getProperty("java.home"))
+    desktopIntegration.prepareProcess()
     // The icon of the Dock and of the application switcher, instead of the one of Java (KaSH.app has it from its bundle).
     AppIcon.installInDock()
     val directories = KashDirectories.default()
@@ -75,6 +76,9 @@ fun main() {
     // logged-in ones, and overwrite the first one's state.
     if (!lockSupport(directories)) {
         logger.error("KaSH already runs with {}", directories.support)
+        // On Windows, launching KaSH again (its Start menu entry, its shortcut) brings the one that runs to the front, as macOS does with an
+        // application that runs (SingleInstance); the message is for when it does not answer.
+        if (hostSystem == HostSystem.WINDOWS && SingleInstance.activateRunning(directories)) exitProcess(0)
         JOptionPane.showMessageDialog(null, stringsOf(file.load().settings.language).alreadyRunning, "KaSH", JOptionPane.WARNING_MESSAGE)
         exitProcess(1)
     }
@@ -115,7 +119,7 @@ fun main() {
             engine.onShortcut = { model.shortcut(it, ShortcutSource.PAGE) }
             onDispose { engine.onShortcut = {} }
         }
-        Kash(engine, model, icons, windowFile, geometry, directories.hangs)
+        Kash(engine, model, icons, windowFile, geometry, directories.hangs, directories.support)
     }
 }
 
@@ -155,8 +159,9 @@ private fun resource(name: String): String =
  */
 private fun inspectPort(): Int? {
     val port = System.getProperty(INSPECT_PROPERTY)?.toIntOrNull() ?: return null
-    // Refused in the bundle, and when KaSH cannot tell (the native library did not load, and inAppBundle is false whatever KaSH runs from).
-    if (inAppBundle || !macosLibraryLoaded) {
+    // Refused in the installed application, and when KaSH cannot tell (on macOS, the native library did not load, and KaSH.app would not be told
+    // from the build).
+    if (desktopIntegration.installedApplication || !desktopIntegration.knowsInstallation) {
         logger.error("Remote debugging is for development only: {} is ignored in the application bundle (or where KaSH cannot tell)", INSPECT_PROPERTY)
         return null
     }
@@ -175,7 +180,7 @@ private fun jcefBundle(): Path {
 }
 
 @Composable
-private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons: ServiceIcons, windowFile: WindowFile, geometry: WindowGeometry, hangs: Path) {
+private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons: ServiceIcons, windowFile: WindowFile, geometry: WindowGeometry, hangs: Path, supportDirectory: Path) {
     val windowState = rememberWindowState(placement = geometry.mode.toPlacement(), position = geometry.toPosition(), size = geometry.toSize())
     // Where the window is, how big and in which mode is kept as it changes, and a last time when KaSH quits.
     val flushWindow = keepWindowGeometry(windowState, windowFile, geometry)
@@ -223,7 +228,18 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                 quit()
             }
         }
-        onDispose { }
+        // Windows has no Quit to answer: when the user logs out or the system shuts down, it ends the process once its windows were told
+        // (WM_ENDSESSION), and the JVM runs its shutdown hooks. What KaSH keeps is written there, unless it is quitting already; Chromium writes
+        // its cookies itself every 30 s, and is not stopped (it is being stopped by the system too).
+        val endSession = Thread({
+            if (!quitting[0]) {
+                logger.info("The system ends KaSH: its state is saved")
+                runCatching { model.save() }.onFailure { logger.error("The state could not be saved", it) }
+                runCatching { flushWindow() }.onFailure { logger.error("The window could not be saved", it) }
+            }
+        }, "KaSH-end-session")
+        if (hostSystem == HostSystem.WINDOWS) Runtime.getRuntime().addShutdownHook(endSession)
+        onDispose { if (hostSystem == HostSystem.WINDOWS) runCatching { Runtime.getRuntime().removeShutdownHook(endSession) } }
     }
     // The About window, from the About item of the application menu of macOS, which would show the system's panel (Java's), and from Settings.
     DisposableEffect(Unit) {
@@ -246,13 +262,8 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
     // The pages of the services see KaSH's theme as the system's.
     LaunchedEffect(dark) { model.colorScheme = if (dark) ColorScheme.DARK else ColorScheme.LIGHT }
 
-    // The badge of the Dock's icon: the total of the tabs' badges, a dot, or nothing.
+    // The badge of the Dock's icon (the taskbar's button on Windows): the total of the tabs' badges, a dot, or nothing.
     val dockBadge = Inbox.dockBadge(Inbox.badges(model.state.services, model.unread, settings), settings)
-    LaunchedEffect(dockBadge) {
-        val supported = Taskbar.isTaskbarSupported() && Taskbar.getTaskbar().isSupported(Taskbar.Feature.ICON_BADGE_TEXT)
-        logger.debug("Dock badge: {}{}", dockBadge, if (supported) "" else " (not supported)")
-        if (supported) Taskbar.getTaskbar().setIconBadge(dockBadge)
-    }
 
     CompositionLocalProvider(LocalStrings provides stringsOf(settings.language), LocalUiScale provides UiScales.nearest(settings.uiScale) / 100f) {
         KashTheme(dark) {
@@ -275,14 +286,22 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                             window.isVisible = true
                             // toFront does not activate KaSH when another application is in front: a click on one of KaSH's own notifications,
                             // which do not activate it (ToastWindow), has to.
-                            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_REQUEST_FOREGROUND)) {
-                                Desktop.getDesktop().requestForeground(true)
-                            }
-                            window.toFront()
-                            window.requestFocus()
+                            desktopIntegration.bringToFront(window)
                         }
-                        onDispose { model.activateWindow = {} }
+                        // Launching KaSH again on Windows brings this one to the front (SingleInstance).
+                        val activations = if (hostSystem == HostSystem.WINDOWS) SingleInstance.listen(supportDirectory) { model.activateWindow() } else null
+                        onDispose {
+                            model.activateWindow = {}
+                            activations?.close()
+                        }
                     }
+                    // Skia's API for this window is known once it is shown, and changes when it falls back to another one.
+                    DisposableEffect(window) {
+                        desktopIntegration.mainWindowRenderApi(window.renderApi)
+                        window.onRenderApiChanged { desktopIntegration.mainWindowRenderApi(window.renderApi) }
+                        onDispose { }
+                    }
+                    LaunchedEffect(window, dockBadge) { desktopIntegration.showBadge(window, dockBadge) }
                     CompositionLocalProvider(LocalAwtWindow provides window) {
                         MainWindowContent(model, icons, systemDark)
                     }

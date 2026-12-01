@@ -41,6 +41,9 @@ buildConfig {
 
 val jvmToolchainVersion = findProperty("jvm.toolchain")!!.toString().toInt()
 
+// The system that builds, which is the one that the application is built and packaged for (the JCEF bundle is built for it): macOS or Windows.
+val buildsOnWindows = System.getProperty("os.name").startsWith("Windows")
+
 kotlin {
     // Jewel's decorated window draws the title bar of the window and needs the JetBrains Runtime for it (it is what gives the native
     // buttons of macOS a place in our title bar). It must be one WITHOUT JCEF (not jbr_jcef / jbrsdk_jcef): its own `jcef` module would
@@ -77,6 +80,7 @@ dependencies {
     implementation(projects.appCore)
     implementation(projects.browser)
     implementation(projects.macos)
+    implementation(projects.windows)
 
     jcefBundle(projects.jcefNative) {
         targetConfiguration = "jcefBundle"
@@ -136,8 +140,7 @@ tasks.processResources {
     from(appIcon) { into("app/kash") }
 }
 
-// The icon of the application that is packaged (the bundle and its disk image) is made from the same icon, with the tools of macOS: the only
-// platform that the application is packaged for.
+// The icon of the application that is packaged on macOS (the bundle and its disk image) is made from the same icon, with the tools of macOS.
 val macIcon = tasks.register<Exec>("macIcon") {
     group = "build"
     description = "Makes the macOS icon (KaSH.icns) of the packaged application from the icon of the application."
@@ -148,16 +151,35 @@ val macIcon = tasks.register<Exec>("macIcon") {
     commandLine("sh", "make-icns.sh", appIconFile.get().asFile.absolutePath, icns.get().asFile.absolutePath)
 }
 
-tasks.withType<AbstractJPackageTask>().configureEach {
-    dependsOn(macIcon)
+// The icon of the application that is packaged on Windows (its executable, its installer, its Start menu entry) is the logo as it is, on a
+// transparent background, as the icons of Windows are: the rounded square is the shape of macOS (KaTTY's).
+val windowsIcon = tasks.register<Exec>("windowsIcon") {
+    group = "build"
+    description = "Makes the Windows icon (KaSH.ico) of the packaged application from the logo."
+    val logo = rootProject.file("logo.png")
+    val ico = layout.buildDirectory.file("icons/KaSH.ico")
+    inputs.file(logo)
+    inputs.file("make-ico.java")
+    outputs.file(ico)
+    // In a Java process of its own, without a screen, as `appIcon`.
+    val java = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(jvmToolchainVersion)
+        vendor = JvmVendorSpec.JETBRAINS
+    }.get().executablePath.asFile.absolutePath
+    commandLine(java, "-Djava.awt.headless=true", "make-ico.java", logo.absolutePath, ico.get().asFile.absolutePath)
 }
 
-// The bundle is a resource of the application, in `jcef/`: Compose copies `macos/` into the packaged application, and points the run task to it
-// too (`compose.application.resources.dir`). The bundle is built for the machine's CPU only.
+// Each system's icon only: the one of macOS is made with its own tools, which Windows does not have.
+tasks.withType<AbstractJPackageTask>().configureEach {
+    dependsOn(if (buildsOnWindows) windowsIcon else macIcon)
+}
+
+// The bundle is a resource of the application, in `jcef/`: Compose copies the directory of the system (`macos/`, `windows/`) into the packaged
+// application, and points the run task to it too (`compose.application.resources.dir`). The bundle is built for the machine's system and CPU only.
 val jcefResources = tasks.register<Sync>("jcefResources") {
     group = "build"
     description = "Puts the JCEF native bundle in the resources of the application."
-    from(jcefBundleFiles) { into("macos/jcef") }
+    from(jcefBundleFiles) { into(if (buildsOnWindows) "windows/jcef" else "macos/jcef") }
     into(layout.buildDirectory.dir("jcef-resources"))
 }
 
@@ -239,6 +261,10 @@ val devBundle = tasks.register<DevBundle>("devBundle") {
 // added here, hence a system property.
 tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
     inspectPort.orNull?.let { systemProperty("kash.inspect.port", it) }
+    // KaSH runs from a copy of the project's own jars (below), on every system.
+    snapshotClasspath(this)
+    // The bundle is macOS's: Windows names the process by its window.
+    if (buildsOnWindows) return@configureEach
     dependsOn(devBundle)
     // A launcher of the toolchain's JDK whose executable is the bundle's copy of its `java`, and whose installation is the bundle's `Contents`
     // (where `lib`, `conf` and `release` are the JDK's): Gradle checks that the task's executable is in its launcher's installation.
@@ -261,19 +287,23 @@ tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
     )
     // Compose sets the executable to its `javaHome`'s `java` after this: it is set again when the task runs, to the launcher's.
     val executable = contents.get().file("MacOS/KaSH").asFile.absolutePath
-    // KaSH runs from a copy of the project's own jars, made when it starts: a build while it runs rewrites the jars of `build/libs` in place, and
-    // the classes that KaSH had not loaded yet (those of quitting) were read from the new ones, which threw, and KaSH could not be quit any more.
-    // The libraries of Gradle's cache do not change.
+    doFirst { (this as JavaExec).setExecutable(executable) }
+}
+
+// KaSH runs from a copy of the project's own jars, made when it starts: a build while it runs rewrites the jars of `build/libs` in place, and the
+// classes that KaSH had not loaded yet (those of quitting) were read from the new ones, which threw, and KaSH could not be quit any more. The
+// libraries of Gradle's cache do not change. On Windows, a jar that a KaSH runs from cannot even be written: the build would fail.
+fun snapshotClasspath(task: JavaExec) {
     val projectRoot = rootDir
     val snapshots = layout.buildDirectory.dir("dev/classpath").get().asFile
     val snapshotClasspath = objects.fileCollection()
-    doFirst {
+    task.doFirst {
         val run = this as JavaExec
-        run.setExecutable(executable)
-        // The copies of the launches before: a KaSH that still runs keeps its jars open, which deleting their files does not take from it.
-        // Without following any link (Path's deleteRecursively, not File's).
+        // The copies of the launches before: a KaSH that still runs keeps its jars open, which deleting their files does not take from it (on
+        // Windows, they cannot be deleted then, and stay until the next launch after it). Without following any link (Path's
+        // deleteRecursively, not File's).
         @OptIn(ExperimentalPathApi::class)
-        snapshots.listFiles()?.forEach { it.toPath().deleteRecursively() }
+        snapshots.listFiles()?.forEach { runCatching { it.toPath().deleteRecursively() } }
         val snapshot = File(snapshots, System.currentTimeMillis().toString()).apply { mkdirs() }
         val copied = run.classpath.files.mapIndexed { index, file ->
             if (!file.startsWith(projectRoot) || !file.exists()) return@mapIndexed file
@@ -322,17 +352,20 @@ val restoreExecutableBits = tasks.register<RestoreExecutableBits>("restoreExecut
     source = jcefResources.map { layout.projectDirectory.dir(it.destinationDir.resolve("macos/jcef").absolutePath) }
     target = layout.buildDirectory.dir("compose/binaries/main/app/KaSH.app/Contents/app/resources/jcef")
 }
-tasks.matching { it.name == "createDistributable" }.configureEach { finalizedBy(restoreExecutableBits) }
+// Windows has no executable bit: its programs are told by their names (`jcef_helper.exe`).
+if (!buildsOnWindows) tasks.matching { it.name == "createDistributable" }.configureEach { finalizedBy(restoreExecutableBits) }
 
 // What JCEF needs of the JDK, given to every JVM that runs the application.
 val jcefJvmArgs = listOf(
-    // JCEF puts Chromium's native view in the AWT window through the internals of AWT (AWTAccessor, the macOS platform window).
+    // JCEF puts Chromium's native view in the AWT window through the internals of AWT (AWTAccessor, and on macOS its platform window).
     "--add-exports", "java.desktop/sun.awt=ALL-UNNAMED",
-    "--add-exports", "java.desktop/sun.lwawt=ALL-UNNAMED",
-    "--add-exports", "java.desktop/sun.lwawt.macosx=ALL-UNNAMED",
     "--add-opens", "java.desktop/sun.awt=ALL-UNNAMED",
     // JCEF loads its native library with System.load, which is restricted: the JVM warns without this flag.
     "--enable-native-access=ALL-UNNAMED",
+) + if (buildsOnWindows) emptyList() else listOf(
+    // The packages of AWT's macOS platform window, which only macOS's JDK has (the JVM warns about the others).
+    "--add-exports", "java.desktop/sun.lwawt=ALL-UNNAMED",
+    "--add-exports", "java.desktop/sun.lwawt.macosx=ALL-UNNAMED",
 )
 
 // The Java heap of the application, which G1 otherwise keeps at what it once needed: it starts at 1/64 of the memory of the machine, gives back
@@ -355,20 +388,35 @@ compose {
         jvmArgs += jcefJvmArgs
         jvmArgs += heapJvmArgs
         // The name of the process in the Dock and the application switcher (⌘Tab), which is `java` otherwise when it is run by Gradle; the
-        // packaged application has its bundle's name. The menu bar's name is set in `main` (AppName.kt).
-        jvmArgs += "-Xdock:name=KaSH"
+        // packaged application has its bundle's name. The menu bar's name is set in `main` (AppName.kt). A macOS option, which the JVM of
+        // another system refuses.
+        if (!buildsOnWindows) jvmArgs += "-Xdock:name=KaSH"
 
         nativeDistributions {
             appResourcesRootDir.set(layout.buildDirectory.dir("jcef-resources"))
-            // What jlink keeps of the JDK beyond Compose's own (`./gradlew :app:suggestRuntimeModules`): java.net.http fetches the sites' icons.
-            modules("java.instrument", "java.net.http", "jdk.unsupported")
-            // The disk image is for macOS: the only platform the JCEF bundle is built for.
-            targetFormats(TargetFormat.Dmg)
+            // What jlink keeps of the JDK beyond Compose's own (`./gradlew :app:suggestRuntimeModules`): java.net.http fetches the sites' icons,
+            // java.management gives Hangs.kt the threads' stacks (without it, the packaged application wrote no report of a hang).
+            modules("java.instrument", "java.management", "java.net.http", "jdk.unsupported")
+            // A disk image on macOS and an installer on Windows: each is made on its own system (`packageDistributionForCurrentOS`), for the
+            // processor that builds, which is the one the JCEF bundle is built for.
+            targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "KaSH"
             packageVersion = project.version.toString()
             description = "Your messaging services in one window, each in its own isolated browser"
             vendor = "Kodein Koders"
             jvmArgs += jcefJvmArgs
+
+            windows {
+                // For the user who installs it, in their profile (`%LOCALAPPDATA%\KaSH`): no administrator is needed, and KaSH keeps its files in
+                // theirs anyway.
+                perUserInstall = true
+                // An entry in the Start menu, with the name of the application and in no folder of its own.
+                menu = true
+                menuGroup = ""
+                // What tells Windows that an installer of a later version is the same application, which it replaces: never change it.
+                upgradeUuid = "8f0b6c2e-5d1a-4e7b-9c3f-2a6d4b8e1f05"
+                iconFile.set(layout.buildDirectory.file("icons/KaSH.ico"))
+            }
 
             macOS {
                 bundleID = "app.kash"

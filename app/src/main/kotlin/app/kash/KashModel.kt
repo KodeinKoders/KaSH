@@ -318,6 +318,9 @@ class KashModel(
             }
         }
 
+    // How many times the page of each service was opened again after Chromium refused to create it (see load).
+    private val creationRetries = HashMap<ServiceId, Int>()
+
     private fun load(service: Service) {
         if (service.id in loaded) return
         val profile = engine.profile(directories.profile(service.profile))
@@ -347,6 +350,18 @@ class KashModel(
             // A new document is not loading until its plugin says so: the one before said nothing more once it was gone, and a page that the
             // plugin does not run in (a sign-in page) never would.
             scope.launch { tab.navigations.collect { endLoading(service.id) } },
+            // A page that Chromium refused to create (its profile not made in time: seen once on Windows, at a launch 30 s after the KaSH before
+            // quit, for the first service of eight) stayed gray until the service was reloaded: its profile is closed and opened again, a few
+            // times at most.
+            scope.launch {
+                tab.failed.first { it }
+                val attempt = (creationRetries[service.id] ?: 0) + 1
+                if (attempt > CREATION_RETRIES) return@launch logger.error("The page of {} could not be created", service.title)
+                creationRetries[service.id] = attempt
+                logger.warn("The page of {} could not be created: its profile is opened again ({}/{})", service.title, attempt, CREATION_RETRIES)
+                delay(CREATION_RETRY_DELAY_MS)
+                unload(service.id) { service(service.id)?.takeIf { it.enabled }?.let(::load) }
+            },
             // A web application tells its count by its title, which is its page's once its first load ended.
             if (service.plugin == null) scope.launch {
                 tab.loading.first { it }
@@ -930,6 +945,10 @@ class KashModel(
 
         // How long a service's spinner stays at most: a plugin that never says that its service loaded leaves no spinner for good.
         const val LOADING_TIMEOUT_MS = 2 * 60 * 1000L
+
+        /** How many times a page that Chromium refused to create is opened again, and how long after (see load). */
+        const val CREATION_RETRIES = 3
+        const val CREATION_RETRY_DELAY_MS = 2_000L
         const val STATE_SAVE_MS = 500L
 
         // How long after the search closed it does not open again (see toggleSearch).

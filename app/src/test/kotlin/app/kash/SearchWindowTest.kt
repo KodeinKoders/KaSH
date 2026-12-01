@@ -129,10 +129,12 @@ class SearchWindowTest {
         }
         // The first line, Lucas (unread), then Laura once the arrow selects her.
         val field = onNode(hasSetTextAction())
-        field.performKeyInput { withKeyDown(Key.MetaLeft) { pressKey(Key.D) } }
+        // ⌘D on macOS, Ctrl+D elsewhere: the system's that runs the tests.
+        val shortcutKey = if (usesCommandKey) Key.MetaLeft else Key.CtrlLeft
+        field.performKeyInput { withKeyDown(shortcutKey) { pressKey(Key.D) } }
         assertEquals(emptyList(), priorities)
         field.performKeyInput { pressKey(Key.DirectionDown) }
-        field.performKeyInput { withKeyDown(Key.MetaLeft) { pressKey(Key.D) } }
+        field.performKeyInput { withKeyDown(shortcutKey) { pressKey(Key.D) } }
         assertEquals(listOf("laura"), priorities)
         assertEquals(emptyList(), opened)
         onNodeWithText("Priority").assertExists()

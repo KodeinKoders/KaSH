@@ -8,7 +8,49 @@ import kotlin.test.assertNull
 
 class PageShortcutsTest {
     private val command = EventFlags.EVENTFLAG_COMMAND_DOWN
+    private val control = EventFlags.EVENTFLAG_CONTROL_DOWN
+    private val shift = EventFlags.EVENTFLAG_SHIFT_DOWN
+    private val alt = EventFlags.EVENTFLAG_ALT_DOWN
     private val down = EventType.KEYEVENT_RAWKEYDOWN
+
+    // macOS's shortcuts, whatever system runs the tests; Windows' are `windows`.
+    private fun editCommandOf(type: EventType, modifiers: Int, character: Char) = app.kash.browser.editCommandOf(type, modifiers, character, mac = true)
+
+    private fun browserShortcutOf(type: EventType, modifiers: Int, character: Char, keyCode: Int = 0) =
+        app.kash.browser.browserShortcutOf(type, modifiers, character, keyCode, mac = true)
+
+    // Windows' shortcuts: Chromium gives no character with a key press there, only its code.
+    private fun windows(modifiers: Int, keyCode: Int, type: EventType = down) = app.kash.browser.browserShortcutOf(type, modifiers, '\u0000', keyCode, mac = false)
+
+    @Test
+    fun windowsShortcutsAreCtrlsAndChromes() {
+        assertEquals(BrowserShortcut.Search, windows(control or shift, 0x4B))
+        assertEquals(BrowserShortcut.Inbox, windows(control, 0x30))
+        assertEquals(BrowserShortcut.Service(0), windows(control, 0x31))
+        assertEquals(BrowserShortcut.Service(8), windows(control, 0x39))
+        assertEquals(BrowserShortcut.ZoomIn, windows(control, 0xBB))
+        assertEquals(BrowserShortcut.ZoomIn, windows(control or shift, 0xBB))
+        assertEquals(BrowserShortcut.ZoomIn, windows(control, 0x6B))
+        assertEquals(BrowserShortcut.ZoomOut, windows(control, 0xBD))
+        assertEquals(BrowserShortcut.ZoomOut, windows(control, 0x6D))
+        assertEquals(BrowserShortcut.Reload, windows(control, 0x52))
+        assertEquals(BrowserShortcut.Reload, windows(0, 0x74))
+        assertEquals(BrowserShortcut.Back, windows(alt, 0x25))
+        assertEquals(BrowserShortcut.Forward, windows(alt, 0x27))
+        assertEquals(BrowserShortcut.DevTools, windows(control or shift, 0x49))
+        assertEquals(BrowserShortcut.DevTools, windows(0, 0x7B))
+        // ⌘ (the Windows key) is not Ctrl, AltGr (Ctrl and Alt) types characters, and Ctrl+K is the page's (Slack's quick switcher).
+        assertNull(windows(command or shift, 0x4B))
+        assertNull(windows(control or alt, 0x30))
+        assertNull(windows(control or alt or shift, 0x4B))
+        assertNull(windows(control, 0x4B))
+        assertNull(windows(control, 0x43))
+        // Only the press.
+        assertNull(windows(control, 0x52, EventType.KEYEVENT_KEYUP))
+        // Chromium copies and pastes itself on Windows.
+        assertNull(app.kash.browser.editCommandOf(down, control, 'c', mac = false))
+        assertNull(app.kash.browser.editCommandOf(down, command, 'c', mac = false))
+    }
 
     @Test
     fun theShortcutsOfTheEditMenuAreItsCommands() {

@@ -73,18 +73,25 @@ public class KashDirectories(public val support: Path) {
         public const val PROPERTY: String = "kash.support"
 
         /**
-         * `~/Library/Application Support/KaSH` on macOS, `$XDG_DATA_HOME/KaSH` or `~/.local/share/KaSH` elsewhere, unless [PROPERTY] says
-         * another one.
+         * `~/Library/Application Support/KaSH` on macOS, `%APPDATA%\KaSH` on Windows, `$XDG_DATA_HOME/KaSH` or `~/.local/share/KaSH` elsewhere,
+         * unless [PROPERTY] says another one.
          */
-        public fun default(): KashDirectories {
-            System.getProperty(PROPERTY)?.takeIf { it.isNotBlank() }?.let { return KashDirectories(Paths.get(it)) }
-            val home = Paths.get(System.getProperty("user.home"))
-            val support = if (System.getProperty("os.name").startsWith("Mac")) {
-                home.resolve("Library").resolve("Application Support").resolve("KaSH")
-            } else {
-                (System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() }?.let { Paths.get(it) } ?: home.resolve(".local").resolve("share")).resolve("KaSH")
-            }
-            return KashDirectories(support)
+        public fun default(): KashDirectories = KashDirectories(
+            System.getProperty(PROPERTY)?.takeIf { it.isNotBlank() }?.let { Paths.get(it) }
+                ?: defaultSupport(System.getProperty("os.name"), Paths.get(System.getProperty("user.home")), System::getenv),
+        )
+
+        /**
+         * The support directory of a system named [osName], whose user's home is [home] and whose environment is [environment].
+         *
+         * On Windows, `%APPDATA%` (the user's roaming folder, where Electron's applications, Ferdium too, keep their Chromium profiles), not
+         * `%LOCALAPPDATA%\KaSH`, which is where the installer puts the application: an installer of another version replaces that folder.
+         */
+        internal fun defaultSupport(osName: String, home: Path, environment: (String) -> String?): Path = when {
+            osName.startsWith("Mac") -> home.resolve("Library").resolve("Application Support").resolve("KaSH")
+            osName.startsWith("Windows") ->
+                (environment("APPDATA")?.takeIf { it.isNotBlank() }?.let { Paths.get(it) } ?: home.resolve("AppData").resolve("Roaming")).resolve("KaSH")
+            else -> (environment("XDG_DATA_HOME")?.takeIf { it.isNotBlank() }?.let { Paths.get(it) } ?: home.resolve(".local").resolve("share")).resolve("KaSH")
         }
     }
 }

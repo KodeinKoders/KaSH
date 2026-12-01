@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.rememberDialogState
+import app.kash.platform.desktopIntegration
 import app.kash.core.InstalledPlugin
 import app.kash.core.Plugin
 import app.kash.core.PluginPackage
@@ -54,8 +55,6 @@ import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
 import org.jetbrains.jewel.ui.component.Tooltip
 import org.slf4j.LoggerFactory
-import java.awt.FileDialog
-import java.awt.Frame
 import java.io.File
 import java.net.URI
 
@@ -239,23 +238,8 @@ private fun messageOf(error: Exception): String {
     return error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName
 }
 
-/**
- * The path of a zip ([folder] false) or of a folder that the user chooses in macOS's own dialog, or null. A folder is chosen with the dialog of
- * files, told to take folders (`apple.awt.fileDialogForDirectories`).
- */
-private fun choose(window: java.awt.Window?, title: String, folder: Boolean): String? {
-    val dialog = FileDialog(window as? Frame, title, FileDialog.LOAD)
-    if (!folder) dialog.setFilenameFilter { _, name -> name.endsWith(".zip", ignoreCase = true) }
-    val property = "apple.awt.fileDialogForDirectories"
-    if (folder) System.setProperty(property, "true")
-    try {
-        dialog.isVisible = true
-    } finally {
-        if (folder) System.clearProperty(property)
-    }
-    val name = dialog.file ?: return null
-    return File(dialog.directory, name).absolutePath
-}
+/** The path of a zip ([folder] false) or of a folder that the user chooses in the system's own dialog, or null. */
+private fun choose(window: java.awt.Window?, title: String, folder: Boolean): String? = desktopIntegration.choose(window, title, folder)
 
 /** The dialog that asks for a plugin's address. */
 @Composable

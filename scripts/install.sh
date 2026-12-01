@@ -42,8 +42,8 @@ esac
 # Gradle's tasks are those of the project, whatever the folder that the script is started from.
 cd "$(dirname "$0")/.."
 
-# KaSH only builds and runs on macOS (its JCEF is built for the machine's CPU, Apple Silicon or Intel).
-[ "$(uname -s)" = "Darwin" ] || fail "KaSH only runs on macOS"
+# This script is macOS's (scripts/install.ps1 is Windows'): its JCEF is built for the machine's system and CPU.
+[ "$(uname -s)" = "Darwin" ] || fail "this script installs KaSH on macOS: on Windows, run scripts\\install.ps1"
 # The build makes JCEF from this submodule, and its dependencies with vcpkg, a submodule of it. They are not initialized here: the script does
 # not change the checkout. The tools that it needs (brew install cmake ninja pkgconf bison) are checked by the build.
 [ -f jcef/CMakeLists.txt ] && [ -f jcef/third_party/vcpkg/bootstrap-vcpkg.sh ] \

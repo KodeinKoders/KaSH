@@ -38,4 +38,5 @@ include(
     ":browser",
     ":jcef-native",
     ":macos",
+    ":windows",
 )

@@ -123,7 +123,7 @@ internal fun AboutWindow(onClose: () -> Unit) {
         resizable = false,
         onPreviewKeyEvent = { event ->
             val close = event.type == KeyEventType.KeyDown &&
-                (event.key == Key.Escape || event.isMetaPressed && !event.isShiftPressed && !event.isAltPressed && event.key == Key.W)
+                (event.key == Key.Escape || event.key == Key.W && event.isShortcut())
             if (close) onClose()
             close
         },

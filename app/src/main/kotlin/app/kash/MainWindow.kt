@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.window.DecoratedWindowScope
 import org.jetbrains.jewel.window.TitleBar
+import org.jetbrains.jewel.window.utils.clientRegion
 
 /** The main window's content: the title bar, the rail of the services, and the Unread tab or the selected service. */
 @Composable
@@ -70,8 +71,10 @@ fun DecoratedWindowScope.MainWindowContent(model: KashModel, icons: ServiceIcons
             } else {
                 key(selected.id) { ServiceTitle(selected, selectedTab, badges[selected.id] ?: 0, icons, Modifier.align(Alignment.Start).padding(start = 8.dp)) }
             }
+            // The title bar's controls are client regions (Jewel's): on Windows, the rest of the title bar is the window's caption, where a press
+            // starts moving the window and a double click maximizes it.
             Row(
-                Modifier.align(Alignment.End).padding(end = 8.dp),
+                Modifier.align(Alignment.End).padding(end = 8.dp).clientRegion("title-bar-buttons"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -91,7 +94,7 @@ fun DecoratedWindowScope.MainWindowContent(model: KashModel, icons: ServiceIcons
             }
             // Last: Jewel's title bar measures its children in their order and leaves out those that do not fit, and in a narrow window the
             // field is what goes (⌘⇧K still opens the search), not the service's buttons.
-            SearchField(onClick = model::toggleSearch, modifier = Modifier.align(Alignment.CenterHorizontally))
+            SearchField(onClick = model::toggleSearch, modifier = Modifier.align(Alignment.CenterHorizontally).clientRegion("title-bar-search"))
         }
     }
 

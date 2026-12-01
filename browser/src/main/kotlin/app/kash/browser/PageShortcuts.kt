@@ -18,18 +18,23 @@ internal enum class EditCommand(val run: (CefFrame) -> Unit) {
     SELECT_ALL(CefFrame::selectAll),
 }
 
-// The modifiers that make a shortcut: the others (caps lock, the side of the key, the mouse buttons) do not change it.
+// The modifiers that make a shortcut: the others (caps lock, the side of the key, the mouse buttons) do not change it. AltGr, on Windows, is Ctrl and
+// Alt together: a shortcut of Ctrl alone is not one of AltGr (the characters that it types on an AZERTY keyboard, `@`, `#`, `[`).
 private const val MODIFIERS =
     EventFlags.EVENTFLAG_COMMAND_DOWN or EventFlags.EVENTFLAG_SHIFT_DOWN or EventFlags.EVENTFLAG_CONTROL_DOWN or EventFlags.EVENTFLAG_ALT_DOWN
 
+/** Whether KaSH runs on macOS, whose shortcuts are ⌘'s; Ctrl's elsewhere (Windows), as Chrome's. */
+internal val IS_MAC: Boolean = System.getProperty("os.name").startsWith("Mac")
+
 /**
- * The editing command of a key press, or null: ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A.
+ * The editing command of a key press, or null: ⌘Z, ⇧⌘Z, ⌘X, ⌘C, ⌘V, ⌘A, on macOS ([mac]) only: Chromium does them itself on Windows (Ctrl+C…),
+ * where they are no menu's.
  *
  * [character] is the key's character without its modifiers, in the keyboard's layout: ⌘A is the key that types `a`, wherever it is (AZERTY,
  * QWERTY).
  */
-internal fun editCommandOf(type: CefKeyEvent.EventType, modifiers: Int, character: Char): EditCommand? {
-    if (type != CefKeyEvent.EventType.KEYEVENT_RAWKEYDOWN) return null
+internal fun editCommandOf(type: CefKeyEvent.EventType, modifiers: Int, character: Char, mac: Boolean = IS_MAC): EditCommand? {
+    if (!mac || type != CefKeyEvent.EventType.KEYEVENT_RAWKEYDOWN) return null
     val command = EventFlags.EVENTFLAG_COMMAND_DOWN
     val shifted = command or EventFlags.EVENTFLAG_SHIFT_DOWN
     return when (modifiers and MODIFIERS) {
@@ -46,33 +51,36 @@ internal fun editCommandOf(type: CefKeyEvent.EventType, modifiers: Int, characte
     }
 }
 
-/** A shortcut of KaSH's that a page does not get: KaSH takes it whatever the page shows ([BrowserEngine.onShortcut]). */
+/**
+ * A shortcut of KaSH's that a page does not get: KaSH takes it whatever the page shows ([BrowserEngine.onShortcut]). The keys are macOS's, then
+ * Windows' (Chrome's on each).
+ */
 public sealed interface BrowserShortcut {
-    /** ⇧⌘K: the search of the contacts and topics. */
+    /** ⇧⌘K, Ctrl+Shift+K: the search of the contacts and topics. */
     public data object Search : BrowserShortcut
 
-    /** ⌘0: the Unread tab. */
+    /** ⌘0, Ctrl+0: the Unread tab. */
     public data object Inbox : BrowserShortcut
 
-    /** ⌘1 to ⌘9: the service at [index] (from 0) of the rail. */
+    /** ⌘1 to ⌘9, Ctrl+1 to Ctrl+9: the service at [index] (from 0) of the rail. */
     public data class Service(val index: Int) : BrowserShortcut
 
-    /** ⌘+ (or ⌘=): the page's zoom one step up. */
+    /** ⌘+ (or ⌘=), Ctrl++ (or Ctrl+=): the page's zoom one step up. */
     public data object ZoomIn : BrowserShortcut
 
-    /** ⌘−: the page's zoom one step down. */
+    /** ⌘−, Ctrl+−: the page's zoom one step down. */
     public data object ZoomOut : BrowserShortcut
 
-    /** ⌘R: the page loaded again. */
+    /** ⌘R, Ctrl+R or F5: the page loaded again. */
     public data object Reload : BrowserShortcut
 
-    /** ⌘[: the page before. */
+    /** ⌘[, Alt+←: the page before. */
     public data object Back : BrowserShortcut
 
-    /** ⌘]: the page after. */
+    /** ⌘], Alt+→: the page after. */
     public data object Forward : BrowserShortcut
 
-    /** ⌥⌘I: the developer tools of the page. */
+    /** ⌥⌘I, Ctrl+Shift+I or F12: the developer tools of the page. */
     public data object DevTools : BrowserShortcut
 }
 
@@ -90,13 +98,31 @@ private const val KEY_CLOSE_BRACKET = 0xDD
 private const val KEY_0 = 0x30
 private const val KEY_9 = 0x39
 
+// Windows' key codes of the keys that its shortcuts are: a letter's is its capital (of the keyboard's layout: the key that types `k`), the
+// `=` and `-` keys' are VK_OEM_PLUS and VK_OEM_MINUS (wherever they are), and the function keys', the arrows' and the keys of a keyboard's
+// browser buttons. On Windows, Chromium gives no character with a key press (only with the character that follows it): they are read by their
+// codes there.
+private const val KEY_I = 0x49
+private const val KEY_K = 0x4B
+private const val KEY_R = 0x52
+private const val KEY_OEM_PLUS = 0xBB
+private const val KEY_OEM_MINUS = 0xBD
+private const val KEY_F5 = 0x74
+private const val KEY_F12 = 0x7B
+private const val KEY_LEFT = 0x25
+private const val KEY_RIGHT = 0x27
+private const val KEY_BROWSER_BACK = 0xA6
+private const val KEY_BROWSER_FORWARD = 0xA7
+private const val KEY_BROWSER_REFRESH = 0xA8
+
 /**
  * KaSH's shortcut of a key press, or null: ⇧⌘K (the key that types `k`, [character] being read as [editCommandOf]'s), ⌘0 to ⌘9 (by
  * [keyCode], the key's place: the digits are shifted on some layouts), ⌘+ and ⌘− (the keys that type `=` or `+`, `-`, with ⇧ or not, as Chrome's,
  * or the keypad's), and Chrome's for the page: ⌘R, ⌘[ and ⌘] (the keys that type them, or their places on a QWERTY keyboard), ⌥⌘I.
  */
-internal fun browserShortcutOf(type: CefKeyEvent.EventType, modifiers: Int, character: Char, keyCode: Int = 0): BrowserShortcut? {
+internal fun browserShortcutOf(type: CefKeyEvent.EventType, modifiers: Int, character: Char, keyCode: Int = 0, mac: Boolean = IS_MAC): BrowserShortcut? {
     if (type != CefKeyEvent.EventType.KEYEVENT_RAWKEYDOWN) return null
+    if (!mac) return windowsShortcutOf(modifiers, keyCode)
     val command = EventFlags.EVENTFLAG_COMMAND_DOWN
     val pressed = modifiers and MODIFIERS
     if (pressed == command || pressed == command or EventFlags.EVENTFLAG_SHIFT_DOWN) {
@@ -112,6 +138,47 @@ internal fun browserShortcutOf(type: CefKeyEvent.EventType, modifiers: Int, char
             character.lowercaseChar() == 'r' -> BrowserShortcut.Reload
             character == '[' || keyCode == KEY_OPEN_BRACKET -> BrowserShortcut.Back
             character == ']' || keyCode == KEY_CLOSE_BRACKET -> BrowserShortcut.Forward
+            else -> null
+        }
+        else -> null
+    }
+}
+
+/**
+ * KaSH's shortcut of a key press on Windows, or null, read by its [keyCode] (Windows': Chromium gives no character with a key press there):
+ * Ctrl+Shift+K, Ctrl+0 to Ctrl+9 (the keys of the top row), Ctrl++ and Ctrl+− (the keys of `=` and `-`, with Shift or not, and the keypad's), and
+ * Chrome's for the page: Ctrl+R and F5, Alt+← and Alt+→, Ctrl+Shift+I and F12, and the browser buttons of a keyboard.
+ */
+private fun windowsShortcutOf(modifiers: Int, keyCode: Int): BrowserShortcut? {
+    val control = EventFlags.EVENTFLAG_CONTROL_DOWN
+    val shift = EventFlags.EVENTFLAG_SHIFT_DOWN
+    val pressed = modifiers and MODIFIERS
+    if (pressed == control || pressed == control or shift) {
+        if (keyCode == KEY_OEM_PLUS || keyCode == KEY_ADD) return BrowserShortcut.ZoomIn
+        if (keyCode == KEY_OEM_MINUS || keyCode == KEY_SUBTRACT) return BrowserShortcut.ZoomOut
+    }
+    return when (pressed) {
+        0 -> when (keyCode) {
+            KEY_F5, KEY_BROWSER_REFRESH -> BrowserShortcut.Reload
+            KEY_F12 -> BrowserShortcut.DevTools
+            KEY_BROWSER_BACK -> BrowserShortcut.Back
+            KEY_BROWSER_FORWARD -> BrowserShortcut.Forward
+            else -> null
+        }
+        control or shift -> when (keyCode) {
+            KEY_K -> BrowserShortcut.Search
+            KEY_I -> BrowserShortcut.DevTools
+            else -> null
+        }
+        EventFlags.EVENTFLAG_ALT_DOWN -> when (keyCode) {
+            KEY_LEFT -> BrowserShortcut.Back
+            KEY_RIGHT -> BrowserShortcut.Forward
+            else -> null
+        }
+        control -> when (keyCode) {
+            KEY_0 -> BrowserShortcut.Inbox
+            in KEY_0 + 1..KEY_9 -> BrowserShortcut.Service(keyCode - KEY_0 - 1)
+            KEY_R -> BrowserShortcut.Reload
             else -> null
         }
         else -> null

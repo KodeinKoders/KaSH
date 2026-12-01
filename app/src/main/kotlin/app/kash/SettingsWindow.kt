@@ -63,12 +63,10 @@ import app.kash.core.ThemeMode
 import app.kash.core.UnreadCount
 import app.kash.core.UiScales
 import app.kash.core.Zoom
-import app.kash.macos.LoginItemStatus
-import app.kash.macos.MacosLoginItem
-import app.kash.macos.MacosNotifications
-import app.kash.macos.NotificationAlertStyle
-import app.kash.macos.NotificationAuthorization
-import app.kash.macos.inAppBundle
+import app.kash.platform.LoginItemStatus
+import app.kash.platform.NotificationAlertStyle
+import app.kash.platform.NotificationAuthorization
+import app.kash.platform.desktopIntegration
 import app.kash.ui.Hint
 import app.kash.ui.QuietHoursEditor
 import app.kash.ui.IconOnlyButton
@@ -96,7 +94,6 @@ import org.jetbrains.jewel.window.TitleBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import org.slf4j.LoggerFactory
 
 /** The pages of Settings. */
 enum class SettingsPage { GENERAL, APPEARANCE, NOTIFICATIONS, INBOX, SERVICES, PLUGINS }
@@ -160,9 +157,9 @@ private fun SettingsContent(model: KashModel, notifier: Notifier, icons: Service
     val dirty = draft != model.settings || services != model.services
     val apply = {
         // SMAppService answers synchronously: off Swing's thread, and not cancelled when Settings closes (OK).
-        if (draft.launchAtLogin != model.settings.launchAtLogin && inAppBundle) {
+        if (draft.launchAtLogin != model.settings.launchAtLogin && desktopIntegration.installedApplication) {
             val launchAtLogin = draft.launchAtLogin
-            kotlin.concurrent.thread(isDaemon = true, name = "KaSH-login-item") { MacosLoginItem.set(launchAtLogin) }
+            kotlin.concurrent.thread(isDaemon = true, name = "KaSH-login-item") { desktopIntegration.loginItem.set(launchAtLogin) }
         }
         model.updateSettings { current -> SettingsDraft.rebase(draft, base, current) }
         model.applyServices(order, enabled)
@@ -259,18 +256,19 @@ private fun LabeledRow(label: String, content: @Composable () -> Unit) {
 @Composable
 private fun GeneralPage(draft: Settings, onChange: (Settings) -> Unit) {
     // Read off Swing's thread (SMAppService answers synchronously), again every 2 s while the page is shown: the user may approve it meanwhile.
+    val installed = desktopIntegration.installedApplication
     val loginItemStatus by produceState<LoginItemStatus?>(null) {
-        if (!inAppBundle) return@produceState
+        if (!installed) return@produceState
         while (true) {
-            value = withContext(Dispatchers.IO) { MacosLoginItem.status() }
+            value = withContext(Dispatchers.IO) { desktopIntegration.loginItem.status() }
             delay(2_000)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionTitle(strings.startup)
-        CheckboxRow(strings.launchAtLogin, draft.launchAtLogin, { onChange(draft.copy(launchAtLogin = it)) }, enabled = inAppBundle)
+        CheckboxRow(strings.launchAtLogin, draft.launchAtLogin, { onChange(draft.copy(launchAtLogin = it)) }, enabled = installed)
         when {
-            !inAppBundle -> Hint(strings.launchAtLoginUnavailable, Modifier.padding(start = 24.dp))
+            !installed -> Hint(strings.launchAtLoginUnavailable, Modifier.padding(start = 24.dp))
             loginItemStatus == LoginItemStatus.REQUIRES_APPROVAL -> Hint(strings.launchAtLoginApproval, Modifier.padding(start = 24.dp))
         }
     }
@@ -398,19 +396,6 @@ private fun RailPreview(draft: Settings, services: List<Service>, model: KashMod
 // How often Settings reads KaSH's alert style in macOS's settings again, which the user may change there while it is open.
 private const val ALERT_STYLE_POLL_MS = 2_000L
 
-// macOS's Notification settings of KaSH (System Settings › Notifications › KaSH: its bundle's identifier, `bundleID` in app/build.gradle.kts), or its Notification settings when the address of an
-// application's is not understood.
-private fun openSystemNotificationSettings() {
-    Thread {
-        try {
-            val process = ProcessBuilder("open", "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=app.kash").start()
-            if (process.waitFor() != 0) ProcessBuilder("open", "x-apple.systempreferences:com.apple.Notifications-Settings.extension").start()
-        } catch (e: Exception) {
-            LoggerFactory.getLogger("app.kash.SettingsWindow").warn("Cannot open the Notification settings of macOS", e)
-        }
-    }.start()
-}
-
 @Composable
 private fun NotificationsPage(draft: Settings, notifier: Notifier, model: KashModel, icons: ServiceIcons, onChange: (Settings) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -420,22 +405,24 @@ private fun NotificationsPage(draft: Settings, notifier: Notifier, model: KashMo
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionTitle(strings.notificationStyle)
-        // Without the Notification Center (not KaSH.app), the notifications are KaSH's whatever the settings say: that is what is shown.
-        val style = if (inAppBundle) draft.notificationStyle else NotificationStyle.KASH
+        // Without the system's notifications (on macOS, not KaSH.app), the notifications are KaSH's whatever the settings say: that is what is
+        // shown.
+        val system = desktopIntegration.notifications
+        val style = if (system.available) draft.notificationStyle else NotificationStyle.KASH
         // Asked again after each test: macOS asks the user the first time a notification goes to the Notification Center.
         var tests by remember { mutableStateOf(0) }
         val authorization by produceState(NotificationAuthorization.UNAVAILABLE, tests) {
-            value = if (inAppBundle) withContext(Dispatchers.IO) { MacosNotifications.authorization() } else NotificationAuthorization.UNAVAILABLE
+            value = if (system.available) withContext(Dispatchers.IO) { system.authorization() } else NotificationAuthorization.UNAVAILABLE
         }
         RadioButtonRow(strings.kashNotifications, style == NotificationStyle.KASH, { onChange(draft.copy(notificationStyle = NotificationStyle.KASH)) })
         Hint(strings.kashNotificationsHint, Modifier.padding(start = 24.dp))
         RadioButtonRow(
             strings.systemNotifications, style == NotificationStyle.SYSTEM, { onChange(draft.copy(notificationStyle = NotificationStyle.SYSTEM)) },
-            enabled = inAppBundle,
+            enabled = system.available,
         )
         Hint(
             when {
-                !inAppBundle -> strings.systemNotificationsUnavailable
+                !system.available -> strings.systemNotificationsUnavailable
                 style == NotificationStyle.SYSTEM && authorization == NotificationAuthorization.DENIED -> strings.systemNotificationsDenied
                 else -> strings.systemNotificationsHint
             },
@@ -453,23 +440,24 @@ private fun NotificationsPage(draft: Settings, notifier: Notifier, model: KashMo
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionTitle(strings.notificationDuration)
-        val style = if (inAppBundle) draft.notificationStyle else NotificationStyle.KASH
+        val system = desktopIntegration.notifications
+        val style = if (system.available) draft.notificationStyle else NotificationStyle.KASH
         if (style == NotificationStyle.KASH) {
             for ((value, label) in listOf(NotificationDuration.TEMPORARY to strings.temporaryNotifications, NotificationDuration.PERMANENT to strings.permanentNotifications)) {
                 RadioButtonRow(label, draft.notificationDuration == value, { onChange(draft.copy(notificationDuration = value)) })
             }
         } else {
-            // macOS's to decide (KaSH's alert style in its settings), which the user may change there while Settings is open: read again every
-            // few seconds.
+            // The system's to decide (on macOS, KaSH's alert style in its settings), which the user may change there while Settings is open:
+            // read again every few seconds.
             val alertStyle by produceState(NotificationAlertStyle.UNAVAILABLE) {
                 while (true) {
-                    value = withContext(Dispatchers.IO) { MacosNotifications.alertStyle() }
+                    value = withContext(Dispatchers.IO) { system.alertStyle() }
                     delay(ALERT_STYLE_POLL_MS)
                 }
             }
             Text(strings.systemDuration(alertStyle))
             Hint(strings.systemDurationHint)
-            OutlinedButton(onClick = ::openSystemNotificationSettings, modifier = Modifier.padding(top = 4.dp)) { Text(strings.openSystemNotificationSettings) }
+            OutlinedButton(onClick = system::openSettings, modifier = Modifier.padding(top = 4.dp)) { Text(strings.openSystemNotificationSettings) }
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
