@@ -163,9 +163,9 @@ val downloadCef = tasks.register<DownloadCef>("downloadCef") {
     // By platform, as BoCEFwPC's release of the version publishes them. To change with the version.
     sha256 = platform.map {
         mapOf(
-            "macosarm64" to "f3fd539c86b7bd0fd42220169b1573532ec1c11451e66714e28352d543486e1d",
-            "windowsarm64" to "9a1ec5d2aa96afd76096bc9f721f441ef8f1dc336619ba91336b5cb26c5151c3",
-            "windows64" to "1438d465521347c48714537c5ec4c11ee10ee3198b06c4389b73b7823e44b1e6",
+            "macosarm64" to "e1160e61c9ccc420119bdad2a97c6b16f0bdfdbbac70b4c68de362e8bd72f01f",
+            "windowsarm64" to "b7ae4fe52a346a51fbdda4a9236d6b9026e2d2d48966b0556c5d3b541ff7d633",
+            "windows64" to "f1fe69e5a296fef63e5775aa3145295cdfe2d30514f7d20e7ebeb0af35d311da",
         ).getValue(it)
     }
     distributionDirectory = jcefDirectory.dir(version.zip(platform) { version, platform -> "third_party/cef/cef_binary_${version}_${platform}_minimal" })
@@ -535,6 +535,13 @@ val jcefBundle = tasks.register<Sync>("jcefBundle") {
         from(release.map { it.dir("native/Release/jcef_app.app/Contents/Frameworks/Chromium Embedded Framework.framework") }) {
             into("Frameworks/Chromium Embedded Framework.framework")
         }
+    }
+    // CEF's distribution has read-only files (the framework's `gpu_shader_cache.bin`), whose copies a Sync cannot overwrite when CEF changes
+    // ("Permission denied"), here and in the copies of the bundle that come after it (the application's resources): each copy is made writable
+    // by its owner, its other bits kept (the helpers' executable bit). `permissions { }` would start from the default 644.
+    eachFile {
+        val mode = permissions.toUnixNumeric()
+        if (mode and 0b010_000_000 == 0) permissions { unix(mode or 0b010_000_000) }
     }
     into(layout.buildDirectory.dir("bundle/jcef"))
 }
