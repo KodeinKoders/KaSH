@@ -195,8 +195,8 @@ class RowActions(
 /**
  * A conversation: its service's tile (in the flat list), its name, its context and its service, its count. A row of a custom application is its
  * total, which says so; a topic has a dot instead of a count. A conversation has a context menu (a right click) that opens it, and marks it as
- * read when its plugin can (the item is not there otherwise); one that can be has a button for it in place of its chevron while the pointer is
- * over it.
+ * read when its plugin can (the item is not there otherwise); one that can be has a button for it at its right while the pointer is over it (a
+ * chevron there before, which the button took the place of, was confusing: the user's choice).
  */
 @Composable
 private fun InboxRowView(row: InboxRow, icons: ServiceIcons, withService: Boolean, actions: RowActions, onClick: () -> Unit) {
@@ -264,8 +264,6 @@ private fun InboxRowView(row: InboxRow, icons: ServiceIcons, withService: Boolea
         if (markable && hovered) {
             val label = if (markRead == MarkRead.BY_OPENING) strings.markReadByOpening else strings.markRead
             IconOnlyButton(KashIcons.Check, label, { actions.onMarkRead(row) }, size = 24.dp, iconSize = 14.dp)
-        } else {
-            KashIcon(KashIcons.ChevronRight, Kash.colors.faint)
         }
     }
     menu?.let { anchor ->
