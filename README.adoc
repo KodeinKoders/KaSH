@@ -73,7 +73,7 @@ KaSH does not update itself yet: a new version is installed over the one that is
 
 == Building
 
-KaSH builds and runs on macOS (Apple silicon) and on Windows (ARM64, and x64, which only the CI is to build, and which was not tried yet), each built on its own system.
+KaSH builds and runs on macOS (Apple silicon) and on Windows (ARM64, and x64, which only the CI builds, and which was not tried yet), each built on its own system.
 JCEF is built from sources, from the `jcef` git submodule: JetBrains publishes the jar of JCEF, but not its native libraries.
 
 CEF is not the official build, which leaves the proprietary codecs out, but Kodein's, https://github.com/KodeinKoders/BoCEFwPC[BoCEFwPC], which has them: the services can play their MP4 videos (H.264, AAC).
