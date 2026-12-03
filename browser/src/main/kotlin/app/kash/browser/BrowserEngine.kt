@@ -137,7 +137,9 @@ public class BrowserEngine private constructor(
                 val closed = synchronized(pendingCreations) {
                     closeOnCreation.remove(browser) ?: null.also { if (tabs.containsKey(browser)) createdBrowsers += browser }
                 }
-                openBrowsers[browser] = OpenBrowser(closed ?: tabs[browser], System.nanoTime())
+                val open = OpenBrowser(closed ?: tabs[browser], System.nanoTime())
+                openBrowsers[browser] = open
+                follow(browser, open)
                 if (closed != null) {
                     browser.close(true)
                     creationEnded(closed)
@@ -302,7 +304,12 @@ public class BrowserEngine private constructor(
         val step = { name: String, action: () -> Unit -> runCatching(action).onFailure { logger.error("{} failed", name, it) } }
         shutdownStart = start
         creationWatch.shutdownNow()
-        logger.info("Closing {} profiles, {} browsers open: {}", profiles.size, openBrowsers.size, openBrowsers.values.joinToString { it.description })
+        // Each one with its id (#n, as JCEF's trace in chrome_debug.log says it), and the page shown last, whether it still is and whether it had
+        // the focus (see follow): the page shown never closed once.
+        logger.info(
+            "Closing {} profiles, {} browsers open: {}", profiles.size, openBrowsers.size,
+            openBrowsers.entries.joinToString { (browser, open) -> "${open.description} (#${browser.identifier}${open.shownState(start)})" },
+        )
         // Every profile's cookies are written at once, and each profile waits for its own, 5 s at most in all: one after the other, 5 s each, many
         // services went past the watchdog of the quit (haltIfNotQuitIn), which stopped the process before Chromium.
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -327,6 +334,38 @@ public class BrowserEngine private constructor(
                 if (creating != null || closeOnCreation.isNotEmpty()) {
                     logger.warn("  Browsers being created: {}, closed once created: {}", creating?.profile?.directory?.fileName, closeOnCreation.size)
                 }
+            }
+        }
+    }
+
+    /**
+     * Follows, for the log of a quit, whether [browser]'s view is in a window and has the focus: the page that never closed once was the one
+     * shown. The quit hides it before [shutdown] (the window says that KaSH quits), so what it was is kept ([OpenBrowser.shownLast]), and when it
+     * comes into a window or leaves it during the quit is logged. A window that Chromium opens itself may have no AWT view.
+     */
+    private fun follow(browser: CefBrowser, open: OpenBrowser) {
+        val view: java.awt.Component = browser.uiComponent ?: return
+        view.addFocusListener(object : java.awt.event.FocusListener {
+            override fun focusGained(e: java.awt.event.FocusEvent) { open.focused = true }
+            override fun focusLost(e: java.awt.event.FocusEvent) { open.focused = false }
+        })
+        view.addHierarchyListener { event ->
+            if (event.changeFlags and java.awt.event.HierarchyEvent.SHOWING_CHANGED.toLong() == 0L) return@addHierarchyListener
+            val showing = view.isShowing
+            if (showing) {
+                openBrowsers.values.forEach { it.shownLast = false }
+                open.shownLast = true
+                open.hiddenAt = 0L
+            } else if (open.shownLast) {
+                open.hiddenAt = System.nanoTime()
+                open.focusedWhenHidden = open.focused
+            }
+            val start = shutdownStart
+            if (start != 0L) {
+                logger.info(
+                    "{} (#{}) {} a window {} ms after the quit began", open.description, browser.identifier, if (showing) "came into" else "left",
+                    (System.nanoTime() - start) / 1_000_000,
+                )
             }
         }
     }
@@ -442,4 +481,18 @@ internal fun realPath(path: Path): Path {
  */
 private class OpenBrowser(val tab: BrowserTab?, val createdAt: Long) {
     val description: String = tab?.let { "The page of ${it.profile.directory.fileName}" } ?: "A window of Chromium (a popup or DevTools)"
+
+    // Whether its view has AWT's focus (the page has it), whether it is the last one that came into a window, when it left it (0 while it is
+    // there), and whether it had the focus then: written on Swing's thread, read by the log of a quit.
+    @Volatile var focused = false
+    @Volatile var shownLast = false
+    @Volatile var hiddenAt = 0L
+    @Volatile var focusedWhenHidden = false
+
+    /** What the log of a quit that began at [start] says of its view, after its id: nothing unless it was the one shown last. */
+    fun shownState(start: Long): String = when {
+        !shownLast -> ""
+        hiddenAt == 0L -> ", shown${if (focused) ", focused" else ""}"
+        else -> ", shown until ${(start - hiddenAt) / 1_000_000} ms before the quit began${if (focusedWhenHidden) ", focused then" else ""}"
+    }
 }

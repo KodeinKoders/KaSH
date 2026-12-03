@@ -1,0 +1,61 @@
+diff --git a/native/CefBrowser_N.cpp b/native/CefBrowser_N.cpp
+index 56901b2..fee5c75 100644
+--- a/native/CefBrowser_N.cpp
++++ b/native/CefBrowser_N.cpp
+@@ -689,6 +689,9 @@ Java_org_cef_browser_CefBrowser_1N_N_1Close(JNIEnv* env,
+                                             jobject obj,
+                                             jboolean force) {
+   CefRefPtr<CefBrowser> browser = JNI_GET_BROWSER_OR_RETURN(env, obj);
++  // KaSH's trace (chrome_debug.log), with DestroyCefBrowser's: a browser closed here once never came to OnBeforeClose.
++  LOG(WARNING) << "KaSH trace: browser #" << browser->GetIdentifier() << " closed, force " << (force != JNI_FALSE)
++               << (CefCurrentlyOn(TID_UI) ? ", on the UI thread" : ", posted to the UI thread");
+   if (force != JNI_FALSE) {
+     if (browser->GetHost()->IsWindowRenderingDisabled()) {
+       browser->GetHost()->CloseBrowser(true);
+diff --git a/native/util_mac.mm b/native/util_mac.mm
+index 36f2b42..96087e0 100644
+--- a/native/util_mac.mm
++++ b/native/util_mac.mm
+@@ -11,6 +11,7 @@
+ #include <objc/runtime.h>
+ 
+ #include "include/base/cef_callback.h"
++#include "include/base/cef_logging.h"
+ #include "include/cef_app.h"
+ #include "include/cef_application_mac.h"
+ #include "include/cef_browser.h"
+@@ -673,20 +674,33 @@ void AddCefBrowser(CefRefPtr<CefBrowser> browser) {
+ void DestroyCefBrowser(CefRefPtr<CefBrowser> browser) {
+   if (!browser.get() || browser->GetHost()->IsWindowRenderingDisabled())
+     return;
++  // KaSH's trace (chrome_debug.log): a browser closed here once never came to OnBeforeClose, and Chromium never stopped. Each way out says
++  // what it did, so that the next one tells whether the view was not taken out or Chromium did not close the browser once it was.
++  const int id = browser->GetIdentifier();
+   NSView* handle =
+       CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(browser->GetHost()->GetWindowHandle());
+   g_browsers_lock_.Lock();
+   bool browser_exists = g_browsers_.erase(handle) > 0;
+   g_browsers_lock_.Unlock();
+-  if (!browser_exists)
++  if (!browser_exists) {
++    LOG(WARNING) << "KaSH trace: browser #" << id << " not destroyed: its view (" << (void*)handle << ") is no known browser's";
+     return;
++  }
+ 
+   // There are some cases where the superview of CefBrowser isn't
+   // a CefBrowserContentView. For example if another CefBrowser window was
+   // created by calling "window.open()" in JavaScript.
+   NSView* superView = [handle superview];
+   if ([superView isKindOfClass:[CefBrowserContentView class]]) {
++    // Where the view was: the application's window (the page shown), JCEF's hidden window (a page not shown), or none.
++    NSWindow* window = [handle window];
++    NSWindow* hidden = [CAST_CEF_WINDOW_HANDLE_TO_NSVIEW(TempWindow::GetWindowHandle()) window];
++    const char* where = window == nil ? "in no window" : window == hidden ? "in JCEF's hidden window" : "in the application's window";
+     [(CefBrowserContentView*)superView destroyCefBrowser];
++    LOG(WARNING) << "KaSH trace: browser #" << id << " destroyed: its view, " << where << ", was taken out of it";
++  } else {
++    LOG(WARNING) << "KaSH trace: browser #" << id << " not destroyed: its view is in "
++                 << (superView ? [NSStringFromClass([superView class]) UTF8String] : "no view");
+   }
+ }
+ 
