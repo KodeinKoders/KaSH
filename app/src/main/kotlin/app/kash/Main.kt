@@ -14,6 +14,7 @@ import androidx.compose.ui.window.rememberWindowState
 import app.kash.browser.BrowserEngine
 import app.kash.browser.BrowserShortcut
 import app.kash.browser.ColorScheme
+import app.kash.core.AppVersion
 import app.kash.core.Inbox
 import app.kash.core.KashDirectories
 import app.kash.core.PageLanguages
@@ -35,6 +36,9 @@ import app.kash.ui.LocalAwtWindow
 import app.kash.ui.LocalStrings
 import app.kash.ui.rememberSystemDark
 import app.kash.ui.stringsOf
+import app.kash.update.UpdateControls
+import app.kash.update.UpdateHttp
+import app.kash.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -67,6 +71,9 @@ fun main() {
     // Before anything uses AWT: the menu bar of macOS is named by what this says when it starts.
     nameApplication()
     desktopIntegration.prepareProcess()
+    // What KaSH fetches itself (its updates, the sites' icons, the plugins of an address) goes through the proxy that the system is set to, before
+    // anything goes on the network. Chromium has its own.
+    System.setProperty("java.net.useSystemProxies", "true")
     // The icon of the Dock and of the application switcher, instead of the one of Java (KaSH.app has it from its bundle).
     AppIcon.installInDock()
     val directories = KashDirectories.default()
@@ -124,7 +131,7 @@ fun main() {
             engine.onShortcut = { model.shortcut(it, ShortcutSource.PAGE) }
             onDispose { engine.onShortcut = {} }
         }
-        Kash(engine, model, icons, windowFile, geometry, directories.hangs, directories.support)
+        Kash(engine, model, icons, windowFile, geometry, directories)
     }
 }
 
@@ -185,17 +192,25 @@ private fun jcefBundle(): Path {
 }
 
 @Composable
-private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons: ServiceIcons, windowFile: WindowFile, geometry: WindowGeometry, hangs: Path, supportDirectory: Path) {
+private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons: ServiceIcons, windowFile: WindowFile, geometry: WindowGeometry, directories: KashDirectories) {
+    val hangs = directories.hangs
+    val supportDirectory = directories.support
     val windowState = rememberWindowState(placement = geometry.mode.toPlacement(), position = geometry.toPosition(), size = geometry.toSize())
     // Where the window is, how big and in which mode is kept as it changes, and a last time when KaSH quits.
     val flushWindow = keepWindowGeometry(windowState, windowFile, geometry)
     val scope = rememberCoroutineScope()
     val notifier = remember { Notifier(model, icons) }
+    // The new versions of KaSH: looked for, downloaded and checked off Swing's thread, and installed when it quits.
+    val updater = remember {
+        Updater(directories, AppVersion.parse(BuildConfig.VERSION), { model.state.settings }, scope, UpdateHttp(BuildConfig.VERSION)).also { it.start() }
+    }
+    DisposableEffect(Unit) { onDispose { updater.stop() } }
     // Once, whichever asks first: the window's close button, or the system's Quit (⌘Q, the Dock, logging out).
     val quitting = remember { booleanArrayOf(false) }
     // The system's Quit, answered once KaSH stopped: yes, so that a logout, a restart or a shutdown goes on.
     val quitResponse = remember { arrayOfNulls<QuitResponse>(1) }
-    val quit: () -> Unit = {
+    // [relaunch]: "Restart to update", which installs the version that is ready and opens it.
+    val quit: (relaunch: Boolean) -> Unit = { relaunch ->
         if (!quitting[0]) {
             quitting[0] = true
             // The main window says that KaSH quits, until it is gone (QuittingScreen).
@@ -206,6 +221,7 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
             // Each step goes on when the one before fails: one that threw left KaSH idle and unable to quit, every next Quit being ignored.
             runCatching { model.save() }.onFailure { logger.error("The state could not be saved", it) }
             runCatching { flushWindow() }.onFailure { logger.error("The window could not be saved", it) }
+            updater.stop()
             scope.launch {
                 try {
                     // Chromium writes what the profiles still hold, then stops: off Swing's thread, which JCEF finishes the shutdown on.
@@ -214,6 +230,10 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                     logger.error("Chromium could not be stopped", e)
                 }
                 runCatching { model.close() }.onFailure { logger.error("The model could not be closed", it) }
+                // Once everything is saved and Chromium stopped (no helper of it runs from the application any more): the version that is ready
+                // takes the place of this one, which goes on until it exits.
+                runCatching { if (updater.installsAtExit(relaunch)) updater.installAtExit(relaunch) }
+                    .onFailure { logger.error("The new version could not be installed", it) }
                 logger.info("Closing the windows")
                 exitApplication()
                 // macOS waits for this answer (NSTerminateLater): a logout, a restart or a shutdown goes on now.
@@ -230,7 +250,7 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
         if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
             Desktop.getDesktop().setQuitHandler { _, response ->
                 quitResponse[0] = response
-                quit()
+                quit(false)
             }
         }
         // Windows has no Quit to answer: when the user logs out or the system shuts down, it ends the process once its windows were told
@@ -245,6 +265,18 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
         }, "KaSH-end-session")
         if (hostSystem == HostSystem.WINDOWS) Runtime.getRuntime().addShutdownHook(endSession)
         onDispose { if (hostSystem == HostSystem.WINDOWS) runCatching { Runtime.getRuntime().removeShutdownHook(endSession) } }
+    }
+    // What the windows show of the updates; "Restart to update" quits as the system's Quit does, and opens the new version.
+    val updates = remember {
+        UpdateControls(
+            current = BuildConfig.VERSION,
+            state = updater.state,
+            policy = updater::policy,
+            onCheck = updater::checkNow,
+            onDownload = updater::downloadAvailable,
+            onRestart = { quit(true) },
+            onOpen = { uri -> scope.launch(Dispatchers.IO) { runCatching { Desktop.getDesktop().browse(uri) } } },
+        )
     }
     // The About window, from the About item of the application menu of macOS, which would show the system's panel (Java's), and from Settings.
     DisposableEffect(Unit) {
@@ -273,7 +305,7 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
     CompositionLocalProvider(LocalStrings provides stringsOf(settings.language), LocalUiScale provides UiScales.nearest(settings.uiScale) / 100f) {
         KashTheme(dark) {
             DecoratedWindow(
-                onCloseRequest = quit,
+                onCloseRequest = { quit(false) },
                 title = "KaSH",
                 icon = remember { AppIcon.painter() },
                 state = windowState,
@@ -308,7 +340,7 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                     }
                     LaunchedEffect(window, dockBadge) { desktopIntegration.showBadge(window, dockBadge) }
                     CompositionLocalProvider(LocalAwtWindow provides window) {
-                        MainWindowContent(model, icons, systemDark)
+                        MainWindowContent(model, icons, systemDark, updates)
                     }
                     if (model.searchOpen) {
                         SearchWindow(
@@ -344,9 +376,9 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                     )
                 }
             }
-            if (model.aboutOpen) AboutWindow(engine.chromiumVersion, onClose = { model.aboutOpen = false })
+            if (model.aboutOpen) AboutWindow(engine.chromiumVersion, updates, onClose = { model.aboutOpen = false })
             if (model.settingsOpen) {
-                SettingsWindow(model, notifier, icons, onClose = { model.settingsOpen = false; model.cacheReset.clear() })
+                SettingsWindow(model, notifier, icons, updates, onClose = { model.settingsOpen = false; model.cacheReset.clear() })
             }
             model.confirmation?.let { confirmation ->
                 ConfirmDialog(

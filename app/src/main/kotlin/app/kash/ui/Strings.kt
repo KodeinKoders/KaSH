@@ -282,6 +282,51 @@ interface Strings {
 
     // What the main window shows while KaSH quits
     val quittingKash: String
+
+    // The updates of KaSH (Settings › General › Updates, the title bar, About)
+    val updates: String
+    val checkNow: String
+    val downloadNow: String
+    val restartToUpdate: String
+    val releaseNotes: String
+    val releasesPage: String
+    val checkForUpdates: String
+    val hourly: String
+    val daily: String
+    val weekly: String
+    val manually: String
+    val updateCheckHint: String
+    val whenUpdateFound: String
+    val notifyUpdate: String
+    val downloadUpdate: String
+    val installOnQuit: String
+    val updateActionHint: String
+    val setByOrganization: String
+    val updatesNotChecked: String
+    val checkingForUpdates: String
+
+    /** KaSH is up to date, [checked] being when it looked, as the Unread tab says a time. */
+    fun upToDate(checked: String): String
+    fun updateAvailable(version: String): String
+    fun downloadingUpdate(version: String, percent: Int): String
+    fun updateReadyOnQuit(version: String): String
+    fun updateReady(version: String): String
+    fun updateFailed(reason: String): String
+    val updateUnreachable: String
+    fun updateInvalidManifest(detail: String): String
+    fun updateRefused(detail: String): String
+    fun updateDownloadFailed(detail: String?): String
+    fun updateOtherFailure(detail: String): String
+    fun updateNotInstalled(version: String): String
+
+    /** The installer of Windows of [version] (null: not known) ended with [code] (null: not known), and [log] says why. */
+    fun updateInstallFailed(version: String?, code: String?, log: String): String
+    val updatesNotPackaged: String
+    val updatesTranslocated: String
+    val updatesReadOnly: String
+    val updatesDisabled: String
+    fun downloadKash(version: String): String
+    fun restartToInstall(version: String): String
 }
 
 object French : Strings {
@@ -540,6 +585,48 @@ object French : Strings {
     override fun aboutChromium(version: String) = "Chromium $version"
     override val aboutMadeBy = "Fait avec amour par "
     override val quittingKash = "Fermeture de KaSH…"
+
+    override val updates = "Mises à jour"
+    override val checkNow = "Rechercher maintenant"
+    override val downloadNow = "Télécharger"
+    override val restartToUpdate = "Redémarrer pour mettre à jour"
+    override val releaseNotes = "Notes de version"
+    override val releasesPage = "Page des versions"
+    override val checkForUpdates = "Rechercher les mises à jour"
+    override val hourly = "Toutes les heures"
+    override val daily = "Tous les jours"
+    override val weekly = "Toutes les semaines"
+    override val manually = "Manuellement"
+    override val updateCheckHint = "À quelle fréquence KaSH cherche une nouvelle version. Manuellement : seulement avec Rechercher maintenant."
+    override val whenUpdateFound = "Quand une mise à jour est trouvée"
+    override val notifyUpdate = "Prévenir"
+    override val downloadUpdate = "Télécharger"
+    override val installOnQuit = "Installer en quittant"
+    override val updateActionHint = "Prévenir : KaSH le dit, et la télécharge quand vous le demandez. Télécharger : il la télécharge, et l'installe " +
+        "quand vous redémarrez KaSH depuis le bouton de mise à jour. Installer en quittant : il l'installe aussi quand vous quittez KaSH."
+    override val setByOrganization = "Défini par votre organisation."
+    override val updatesNotChecked = "Les mises à jour n'ont pas encore été recherchées."
+    override val checkingForUpdates = "Recherche des mises à jour…"
+    override fun upToDate(checked: String) = "KaSH est à jour (vérifié : $checked)."
+    override fun updateAvailable(version: String) = "KaSH $version est disponible."
+    override fun downloadingUpdate(version: String, percent: Int) = "Téléchargement de KaSH $version… $percent %"
+    override fun updateReadyOnQuit(version: String) = "KaSH $version est prêt : il sera installé quand vous quitterez KaSH, ou redémarrez maintenant."
+    override fun updateReady(version: String) = "KaSH $version est prêt : redémarrez KaSH pour l'installer."
+    override fun updateFailed(reason: String) = "La mise à jour a échoué : $reason."
+    override val updateUnreachable = "le serveur des mises à jour est injoignable"
+    override fun updateInvalidManifest(detail: String) = "le serveur des mises à jour a donné un manifeste non valide ($detail)"
+    override fun updateRefused(detail: String) = "la nouvelle version a été refusée ($detail)"
+    override fun updateDownloadFailed(detail: String?) = "la nouvelle version n'a pas pu être téléchargée" + (detail?.let { " ($it)" } ?: "")
+    override fun updateOtherFailure(detail: String) = "erreur inattendue ($detail)"
+    override fun updateNotInstalled(version: String) = "KaSH $version n'a pas pu être installé"
+    override fun updateInstallFailed(version: String?, code: String?, log: String) =
+        "${version?.let { "KaSH $it" } ?: "la nouvelle version"} n'a pas pu être installé (msiexec a renvoyé ${code ?: "une erreur"}) : $log dit pourquoi"
+    override val updatesNotPackaged = "Seule l'application installée se met à jour."
+    override val updatesTranslocated = "Déplacez KaSH dans le dossier Applications pour recevoir les mises à jour."
+    override val updatesReadOnly = "KaSH ne peut pas se remplacer dans son dossier : téléchargez les nouvelles versions depuis la page des versions."
+    override val updatesDisabled = "Les mises à jour sont désactivées par votre organisation."
+    override fun downloadKash(version: String) = "Télécharger KaSH $version"
+    override fun restartToInstall(version: String) = "Redémarrer KaSH pour installer $version"
 
     private fun s(count: Int) = if (count > 1) "s" else ""
 }
@@ -801,6 +888,48 @@ object English : Strings {
     override fun aboutChromium(version: String) = "Chromium $version"
     override val aboutMadeBy = "Made with love by "
     override val quittingKash = "Quitting KaSH…"
+
+    override val updates = "Updates"
+    override val checkNow = "Check now"
+    override val downloadNow = "Download now"
+    override val restartToUpdate = "Restart to update"
+    override val releaseNotes = "Release notes"
+    override val releasesPage = "Releases page"
+    override val checkForUpdates = "Check for updates"
+    override val hourly = "Hourly"
+    override val daily = "Daily"
+    override val weekly = "Weekly"
+    override val manually = "Manually"
+    override val updateCheckHint = "How often KaSH looks for a new version. Manually: only with Check now."
+    override val whenUpdateFound = "When an update is found"
+    override val notifyUpdate = "Notify"
+    override val downloadUpdate = "Download"
+    override val installOnQuit = "Install on quit"
+    override val updateActionHint = "Notify: says so, and downloads it when you ask. Download: downloads it, and installs it when you restart KaSH " +
+        "from the update button. Install on quit: also installs it when you quit KaSH."
+    override val setByOrganization = "Set by your organization."
+    override val updatesNotChecked = "Updates have not been checked yet."
+    override val checkingForUpdates = "Checking for updates…"
+    override fun upToDate(checked: String) = "KaSH is up to date (checked: $checked)."
+    override fun updateAvailable(version: String) = "KaSH $version is available."
+    override fun downloadingUpdate(version: String, percent: Int) = "Downloading KaSH $version… $percent%"
+    override fun updateReadyOnQuit(version: String) = "KaSH $version is ready: it is installed when you quit KaSH, or restart now."
+    override fun updateReady(version: String) = "KaSH $version is ready: restart KaSH to install it."
+    override fun updateFailed(reason: String) = "The update failed: $reason."
+    override val updateUnreachable = "the update server could not be reached"
+    override fun updateInvalidManifest(detail: String) = "the update server gave a manifest that is not valid ($detail)"
+    override fun updateRefused(detail: String) = "the new version was refused ($detail)"
+    override fun updateDownloadFailed(detail: String?) = "the new version could not be downloaded" + (detail?.let { " ($it)" } ?: "")
+    override fun updateOtherFailure(detail: String) = "unexpected error ($detail)"
+    override fun updateNotInstalled(version: String) = "KaSH $version could not be installed"
+    override fun updateInstallFailed(version: String?, code: String?, log: String) =
+        "${version?.let { "KaSH $it" } ?: "the new version"} could not be installed (msiexec ended with ${code ?: "an error"}): $log says why"
+    override val updatesNotPackaged = "Only the installed application updates itself."
+    override val updatesTranslocated = "Move KaSH to the Applications folder to get updates."
+    override val updatesReadOnly = "KaSH cannot replace itself in its folder: download new versions from the releases page."
+    override val updatesDisabled = "Updates are turned off by your organization."
+    override fun downloadKash(version: String) = "Download KaSH $version"
+    override fun restartToInstall(version: String) = "Restart KaSH to install $version"
 
     // English puts a plural on everything but one: "0 services", "1 service".
     private fun s(count: Int) = if (count != 1) "s" else ""

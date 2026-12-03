@@ -54,6 +54,9 @@ public class KashDirectories(public val support: Path) {
     /** The notifications whose conversation was listed as unread, for the next launch ([NotificationReadsFile]). */
     public val notificationReadsFile: Path get() = support.resolve("notification-reads.json")
 
+    /** The disk image of a new version of KaSH while it is downloaded and checked, when KaSH last looked for one, and the log of the last install. */
+    public val updates: Path get() = support.resolve("updates")
+
     /** The folder of the installed plugin [id] ([plugins]); null for an id that is not a plugin's (it would name another folder). */
     public fun plugin(id: String): Path? = if (PLUGIN_ID.matches(id)) plugins.resolve(id) else null
 

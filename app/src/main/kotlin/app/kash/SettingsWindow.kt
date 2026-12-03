@@ -1,5 +1,15 @@
 package app.kash
 
+import androidx.compose.runtime.collectAsState
+import app.kash.core.UpdateAction
+import app.kash.core.UpdateCheck
+import app.kash.core.UpdateState
+import app.kash.core.UpdateUnavailable
+import app.kash.ui.FieldLabel
+import app.kash.update.UpdateControls
+import app.kash.update.canCheck
+import app.kash.update.label
+import app.kash.update.updateStatus
 import app.kash.ui.reorderable
 import app.kash.ui.UiScaled
 import app.kash.ui.ReorderState
@@ -100,7 +110,10 @@ enum class SettingsPage { GENERAL, APPEARANCE, NOTIFICATIONS, INBOX, SERVICES, P
 
 /** The title of [page], and the texts of its settings, which the search of the navigation looks into. */
 private fun Strings.page(page: SettingsPage): Pair<String, List<String>> = when (page) {
-    SettingsPage.GENERAL -> general to listOf(startup, launchAtLogin, language, interfaceLanguage)
+    SettingsPage.GENERAL -> general to listOf(
+        startup, launchAtLogin, language, interfaceLanguage, updates, checkNow, checkForUpdates, hourly, daily, weekly, manually, whenUpdateFound,
+        notifyUpdate, downloadUpdate, installOnQuit, restartToUpdate,
+    )
     SettingsPage.APPEARANCE -> appearance to listOf(theme, light, dark, system, textSize, defaultZoom, sidebar, iconSize, position, showLabels, showBadges)
     SettingsPage.NOTIFICATIONS -> notifications to listOf(
         alerts, desktopNotifications, playSound, notificationStyle, kashNotifications, systemNotifications, sendTestNotification,
@@ -117,21 +130,21 @@ private fun Strings.page(page: SettingsPage): Pair<String, List<String>> = when 
  * at once, after their confirmation.
  */
 @Composable
-fun SettingsWindow(model: KashModel, notifier: Notifier, icons: ServiceIcons, onClose: () -> Unit) {
+fun SettingsWindow(model: KashModel, notifier: Notifier, icons: ServiceIcons, updates: UpdateControls, onClose: () -> Unit) {
     val title = strings.settings
     DecoratedWindow(onCloseRequest = onClose, state = rememberWindowState(size = DpSize(960.dp, 720.dp)), title = title, icon = remember { AppIcon.painter() }) {
         // The size of the text that Settings › Appearance gives, inside the window (UiScaled).
         UiScaled {
             TitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
             CompositionLocalProvider(LocalAwtWindow provides window) {
-                SettingsContent(model, notifier, icons, onClose)
+                SettingsContent(model, notifier, icons, updates, onClose)
             }
         }
     }
 }
 
 @Composable
-private fun SettingsContent(model: KashModel, notifier: Notifier, icons: ServiceIcons, onClose: () -> Unit) {
+private fun SettingsContent(model: KashModel, notifier: Notifier, icons: ServiceIcons, updates: UpdateControls, onClose: () -> Unit) {
     var page by remember { mutableStateOf(model.settingsPage ?: SettingsPage.APPEARANCE) }
     // A page that is asked while Settings is open (a plugin's update notification): it goes to it once.
     LaunchedEffect(model.settingsPage) {
@@ -216,7 +229,7 @@ private fun SettingsContent(model: KashModel, notifier: Notifier, icons: Service
                 VerticallyScrollableContainer(Modifier.weight(1f), scrollState = rememberScrollState()) {
                     Column(Modifier.fillMaxWidth().padding(start = 28.dp, end = 28.dp, top = 16.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
                         when (page) {
-                            SettingsPage.GENERAL -> GeneralPage(draft) { draft = it }
+                            SettingsPage.GENERAL -> GeneralPage(draft, updates) { draft = it }
                             SettingsPage.APPEARANCE -> AppearancePage(draft, services, model, icons) { draft = it }
                             SettingsPage.NOTIFICATIONS -> NotificationsPage(draft, notifier, model, icons) { draft = it }
                             SettingsPage.INBOX -> InboxPage(draft) { draft = it }
@@ -241,8 +254,8 @@ private fun SettingsContent(model: KashModel, notifier: Notifier, icons: Service
 }
 
 @Composable
-private fun <T> Segments(options: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
-    SegmentedControl(options.map { (value, label) -> SegmentedControlButtonData(value == selected, { Text(label) }, { onPick(value) }) })
+private fun <T> Segments(options: List<Pair<T, String>>, selected: T, enabled: Boolean = true, onPick: (T) -> Unit) {
+    SegmentedControl(options.map { (value, label) -> SegmentedControlButtonData(value == selected, { Text(label) }, { onPick(value) }) }, enabled = enabled)
 }
 
 @Composable
@@ -254,7 +267,7 @@ private fun LabeledRow(label: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun GeneralPage(draft: Settings, onChange: (Settings) -> Unit) {
+private fun GeneralPage(draft: Settings, updates: UpdateControls, onChange: (Settings) -> Unit) {
     // Read off Swing's thread (SMAppService answers synchronously), again every 2 s while the page is shown: the user may approve it meanwhile.
     val installed = desktopIntegration.installedApplication
     val loginItemStatus by produceState<LoginItemStatus?>(null) {
@@ -282,6 +295,56 @@ private fun GeneralPage(draft: Settings, onChange: (Settings) -> Unit) {
                 onSelectedItemChange = { onChange(draft.copy(language = languages[it].first)) },
                 modifier = Modifier.width(200.dp),
             )
+        }
+    }
+    UpdatesSection(draft, updates, onChange)
+}
+
+/**
+ * Settings › General › Updates (the design's section, with KaTTY's settings: its "check automatically" is the frequency, Manually being off): the
+ * version that runs, where its updates are (with what can be done at once: look now, download what was found, restart on what is ready, read its
+ * notes), how often they are looked for and what is done with what is found, in the draft. What the organization imposes is shown and grayed out.
+ */
+@Composable
+internal fun UpdatesSection(draft: Settings, updates: UpdateControls, onChange: (Settings) -> Unit) {
+    val s = strings
+    val state = updates.state.collectAsState().value
+    // The managed preferences are read again for a new state or new settings, not at every frame.
+    val policy = remember(draft, state) { updates.policy() }
+    val unavailable = state as? UpdateState.Unavailable
+    val off = unavailable?.reason == UpdateUnavailable.DISABLED_BY_ADMIN
+    val check = if (policy.checkManaged) policy.check else draft.updateCheck
+    val action = if (policy.actionManaged) policy.action else draft.updateAction
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitle(s.updates)
+        Text(updateStatus(s, state, action), Modifier.semantics { contentDescription = s.updates + ": " + updateStatus(s, state, action) })
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            when (state) {
+                is UpdateState.Available -> DefaultButton(onClick = updates.onDownload) { Text(s.downloadNow) }
+                is UpdateState.Ready -> DefaultButton(onClick = updates.onRestart) { Text(s.restartToUpdate) }
+                else -> Unit
+            }
+            if (unavailable == null || unavailable.reason != UpdateUnavailable.NOT_PACKAGED && !off) {
+                OutlinedButton(onClick = updates.onCheck, enabled = canCheck(state)) { Text(s.checkNow) }
+            }
+            val notes = when (state) {
+                is UpdateState.Available -> state.manifest.notes
+                is UpdateState.Ready -> state.notes
+                is UpdateState.Unavailable -> state.releases
+                else -> null
+            }
+            notes?.let { uri -> OutlinedButton(onClick = { updates.onOpen(uri) }) { Text(if (state is UpdateState.Unavailable) s.releasesPage else s.releaseNotes) } }
+            Text(s.aboutVersion(updates.current), color = Kash.colors.muted)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FieldLabel(s.checkForUpdates)
+            Segments(UpdateCheck.entries.map { it to it.label(s) }, check, enabled = !policy.checkManaged && !off) { onChange(draft.copy(updateCheck = it)) }
+            Hint(if (policy.checkManaged) s.setByOrganization else s.updateCheckHint)
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            FieldLabel(s.whenUpdateFound)
+            Segments(UpdateAction.entries.map { it to it.label(s) }, action, enabled = !policy.actionManaged && !off) { onChange(draft.copy(updateAction = it)) }
+            Hint(if (policy.actionManaged) s.setByOrganization else s.updateActionHint)
         }
     }
 }

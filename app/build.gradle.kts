@@ -115,9 +115,22 @@ dependencies {
     testImplementation(libs.compose.ui.test.junit4)
 }
 
+// The tests that do not run on Windows, and why: the updates of macOS, its bundle and the tools that check and swap it (Windows has its own,
+// WindowsInstallationTest, which runs on Windows only).
+val notOnWindows = mapOf(
+    "app.kash.update.BundleSwapTest" to "macOS's renamex_np, and a finisher in sh",
+    "app.kash.update.ManagedPreferencesTest" to "the managed preferences of macOS (CFPreferences)",
+    "app.kash.update.RunningBundleTest" to "the paths of a bundle of macOS",
+    "app.kash.update.UpdateVerifierTest" to "codesign, hdiutil and spctl of macOS",
+    "app.kash.update.UpdaterTest.aNewerVersionIsDownloadedAndInstalledOnQuit" to "a bundle of macOS swapped by renamex_np",
+)
+
 tasks.test {
-    // BuiltInPluginsTest decodes the plugins' icons with Skia, which loads its native library.
+    // BuiltInPluginsTest decodes the plugins' icons with Skia, which loads its native library; ManagedPreferences calls CoreFoundation.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    if (System.getProperty("os.name").startsWith("Windows")) {
+        filter { notOnWindows.keys.forEach(::excludeTestsMatching) }
+    }
 }
 
 // The icon of the application is the logo of the repository on a rounded square of this colour, the shape that macOS wants: since macOS 26 it puts
