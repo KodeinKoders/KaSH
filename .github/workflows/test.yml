@@ -32,7 +32,19 @@ jobs:
           distribution: temurin
           java-version: 25
       - name: Install the tools that build JCEF
-        run: brew install cmake ninja pkgconf bison
+        run: brew install ninja pkgconf bison
+        shell: bash
+      # CMake 4.5 refuses the build of Boost.Locale 1.91 that vcpkg makes for JCEF (`source_group(TREE …)`: "is not a prefix of file
+      # include/boost/locale.hpp"), and 4.4.5 builds it: Kitware's 4.4.5, checked against its SHA-256, in place of the runner's Homebrew one, which
+      # buildJcef would find first (/opt/homebrew/bin comes before the PATH it is given). Move it on once Boost.Locale or CMake fixes it.
+      - name: Install CMake 4.4.5
+        run: |
+          brew unlink cmake || true
+          curl -fsSL -o "$RUNNER_TEMP/cmake.tar.gz" https://github.com/Kitware/CMake/releases/download/v4.4.5/cmake-4.4.5-macos-universal.tar.gz
+          echo "679e77a96b9ef9484cc6c1445255fc4f84206b48a65420efbedf16bdab55fbff  $RUNNER_TEMP/cmake.tar.gz" | shasum -a 256 -c
+          tar -xzf "$RUNNER_TEMP/cmake.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/cmake-4.4.5-macos-universal/CMake.app/Contents/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/cmake-4.4.5-macos-universal/CMake.app/Contents/bin/cmake" --version
         shell: bash
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -102,6 +114,12 @@ jobs:
         shell: bash
       - name: Build
         run: ./gradlew --stacktrace --scan build :app:packageMsi
+        shell: bash
+      # What the build wrote in the checkout that git does not ignore: it makes the tree dirty, and the version one more than the commit's, which
+      # AboutWindowTest refuses.
+      - name: Show what the build wrote in the checkout
+        if: failure()
+        run: git status --porcelain --ignore-submodules=dirty --untracked-files=all
         shell: bash
       # The release's check, here where it runs on every branch: the launcher, the runtime and JCEF where the build puts them, and for the processor
       # of the machine (the Machine field of their PE header). A Gradle on an x64 JDK of the ARM64 machine (emulated) would build all of it for x64.
