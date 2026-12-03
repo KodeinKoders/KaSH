@@ -1,5 +1,8 @@
 package app.kash
 
+import androidx.compose.runtime.collectAsState
+import app.kash.core.UpdateState
+import app.kash.update.UpdateControls
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +52,7 @@ import org.jetbrains.jewel.window.utils.clientRegion
 
 /** The main window's content: the title bar, the rail of the services, and the Unread tab or the selected service. */
 @Composable
-fun DecoratedWindowScope.MainWindowContent(model: KashModel, icons: ServiceIcons, systemDark: Boolean) {
+fun DecoratedWindowScope.MainWindowContent(model: KashModel, icons: ServiceIcons, systemDark: Boolean, updates: UpdateControls = UpdateControls.NONE) {
     val state = model.state
     val settings = state.settings
     val enabled = state.services.filter { it.enabled }
@@ -62,6 +65,7 @@ fun DecoratedWindowScope.MainWindowContent(model: KashModel, icons: ServiceIcons
     // While KaSH quits, the window says so and nothing leaves that page (QuittingScreen): no service is shown, no title nor button of the title
     // bar, and the rail is inactive.
     val quitting = model.quitting
+    val update = updates.state.collectAsState().value
     TitleBar {
         if (!quitting) {
             // A service's header is here, so that its page has the whole height of the window: its tile, title, address and count on the
@@ -87,6 +91,12 @@ fun DecoratedWindowScope.MainWindowContent(model: KashModel, icons: ServiceIcons
                         )
                     }
                     Box(Modifier.width(1.dp).height(16.dp).background(Kash.colors.divider))
+                }
+                // A new version of KaSH: found and only said (Notify), downloaded when asked; ready, installed by a restart.
+                when (update) {
+                    is UpdateState.Available -> UpdateButton(strings.downloadKash(update.manifest.version.toString()), false, updates.onDownload)
+                    is UpdateState.Ready -> UpdateButton(strings.restartToInstall(update.version.toString()), false, updates.onRestart, label = strings.restartToUpdate)
+                    else -> Unit
                 }
                 // The switch, or a range of the settings (until when it ends).
                 if (model.doNotDisturb) Chip(model.doNotDisturbUntil?.let { strings.doNotDisturbUntil(untilLabel(it)) } ?: strings.doNotDisturb, height = 22.dp)

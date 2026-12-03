@@ -149,6 +149,8 @@ public enum class InboxSort { BY_DATE, BY_COUNT, BY_SERVICE }
  * ([WhileClosed], with a clock). Without, they have no time (last when sorted by date); KaSH still keeps them ([UnreadTimes]), for when it is on
  * again.
  * @property doNotDisturb Kept across launches.
+ * @property updateCheck How often KaSH looks for a new version of itself (see [UpdatePolicy]: an organization may impose it).
+ * @property updateAction What it does with one that it finds.
  */
 @Serializable
 public data class Settings(
@@ -177,6 +179,8 @@ public data class Settings(
     // How big the text of KaSH's windows is, in percent (UiScales), and the zoom of the services' pages that have none of their own (Zoom).
     val uiScale: Int = UiScales.DEFAULT,
     val defaultZoom: Int = Zoom.DEFAULT,
+    val updateCheck: UpdateCheck = UpdateCheck.DAILY,
+    val updateAction: UpdateAction = UpdateAction.INSTALL_ON_QUIT,
 )
 
 /** What is selected in the rail: the Unread tab, or a service. */

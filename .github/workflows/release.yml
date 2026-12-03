@@ -144,23 +144,32 @@ jobs:
           [[ $unsigned -eq 0 ]]
           echo "DMG=$dmg" >> "$GITHUB_ENV"
         shell: bash
-      # The tag of a release names its version, which the disk image has in its name: they must be the same.
-      - name: Check the version
+      # What KaSH reads to know of a new version (releases/latest/download/latest.json, not GitHub's API, which limits the requests of an
+      # address): the version, where its disk image is, its size and SHA-256, and the page of the release; publish adds the installers of Windows.
+      # KaSH only installs a disk image that it checks itself, whatever this says.
+      - name: Write the manifest of the updates
         run: |
           name="$(basename "$DMG")"
           version="${name#KaSH-}"
           version="${version%.dmg}"
-          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::The tag $GITHUB_REF_NAME is not the version of the build: tag the commit v$version"
+          tag="v$version"
+          # KaSH takes the version from the name of the disk image, and a release from its tag: they must be the same.
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not the version of the build: tag the commit $tag"
             exit 1
           fi
-          echo "Version $version"
+          releases="https://github.com/$GITHUB_REPOSITORY/releases"
+          jq -n --arg version "$version" --arg dmg "$releases/download/$tag/$name" --argjson size "$(stat -f %z "$DMG")" \
+            --arg sha256 "$(shasum -a 256 "$DMG" | cut -d ' ' -f 1)" --arg notes "$releases/tag/$tag" \
+            '{version: $version, dmg: $dmg, size: $size, sha256: $sha256, notes: $notes}' > "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          echo "MANIFEST=$RUNNER_TEMP/latest.json" >> "$GITHUB_ENV"
         shell: bash
       # In a folder of their own, so that the artifact has them at its root, as the release will.
       - name: Keep the disk image
         run: |
           mkdir -p app/build/release
-          cp "$DMG" app/build/release/
+          cp "$DMG" "$MANIFEST" app/build/release/
         shell: bash
       - name: Upload the disk image
         uses: actions/upload-artifact@v7
@@ -351,19 +360,13 @@ jobs:
           pattern: KaSH-*
           path: release
           merge-multiple: true
-      # The disk image has the version that the macOS job checked against the tag: every file must be of it, and nothing else may be published.
+      # The manifest has the version that the macOS job checked against the tag: every file must be of it, and nothing else may be published.
       - name: Check the files of the release
         run: |
           cd release
           ls -l
-          dmgs=(KaSH-*.dmg)
-          if [[ ${#dmgs[@]} -ne 1 || ! -f "${dmgs[0]}" ]]; then
-            echo "::error::One disk image was expected, found: ${dmgs[*]}"
-            exit 1
-          fi
-          version="${dmgs[0]#KaSH-}"
-          version="${version%.dmg}"
-          expected=("KaSH-$version.dmg" "KaSH-$version-x64.msi" "KaSH-$version-arm64.msi")
+          version="$(jq -r .version latest.json)"
+          expected=("KaSH-$version.dmg" "KaSH-$version-x64.msi" "KaSH-$version-arm64.msi" latest.json)
           for file in "${expected[@]}"; do
             if [[ ! -f "$file" ]]; then
               echo "::error::$file is missing: the systems did not build the same version"
@@ -376,7 +379,30 @@ jobs:
             exit 1
           fi
         shell: bash
-      # A run started by hand publishes nothing: the files are the artifacts of the jobs.
+      # The installers of Windows in the manifest, by processor, beside the disk image: where each is, its size and its SHA-256. KaSH on Windows
+      # only installs one that it checks itself, whatever this says.
+      - name: Add the installers to the manifest of the updates
+        run: |
+          cd release
+          version="$(jq -r .version latest.json)"
+          download="https://github.com/$GITHUB_REPOSITORY/releases/download/v$version"
+          installer() {
+            jq -n --arg msi "$download/$1" --argjson size "$(wc -c < "$1" | tr -d ' ')" --arg sha256 "$(sha256sum "$1" | cut -d ' ' -f 1)" \
+              '{msi: $msi, size: $size, sha256: $sha256}'
+          }
+          jq --argjson x64 "$(installer "KaSH-$version-x64.msi")" --argjson arm64 "$(installer "KaSH-$version-arm64.msi")" \
+            '. + {windows: {x64: $x64, arm64: $arm64}}' latest.json > "$RUNNER_TEMP/latest.json"
+          mv "$RUNNER_TEMP/latest.json" latest.json
+          cat latest.json
+        shell: bash
+      # A run started by hand publishes nothing: the manifest that it would have published is kept, the files are the artifacts of the jobs.
+      - name: Upload the manifest
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: manifest
+          path: release/latest.json
+          if-no-files-found: error
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:

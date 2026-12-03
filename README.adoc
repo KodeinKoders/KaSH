@@ -69,7 +69,47 @@ The window opens again where it was, as big and in the mode it was in (floating,
 Each https://github.com/KodeinKoders/KaSH/releases[release] has a disk image for macOS (Apple silicon), signed and notarized by Apple, and an installer for Windows on each processor (`x64`, `arm64`), signed.
 On macOS, open the disk image and drag KaSH into Applications.
 On Windows, the installer installs KaSH for the user who runs it, without an administrator.
-KaSH does not update itself yet: a new version is installed over the one that is there, and keeps its services and settings.
+A new version keeps the services and the settings of the one before.
+
+=== Updates
+
+A KaSH installed from a release, from its disk image on macOS or from its installer on Windows, updates itself to the latest release.
+The *Updates* section of Settings › General says how often it looks for one (hourly, daily, weekly, or only when you ask), and what it does with one it finds:
+
+* *Notify*: it says so in the title bar, and downloads it when you ask.
+* *Download*: it downloads it, and installs it when you click *Restart to update*.
+* *Install on quit*, the default: it also installs it when you quit KaSH.
+
+KaSH never restarts on its own.
+It only installs a version that is signed by Kodein: notarized by Apple on macOS, and signed with Kodein's certificate on Windows.
+It reads `latest.json` of the latest release on GitHub, and goes through the proxy that the system is set to.
+A copy that runs from the disk image, or from the Downloads folder, does not update itself: move it to the Applications folder first.
+On Windows, only the KaSH that its installer put in `%LOCALAPPDATA%\KaSH` updates itself, once it has quit, and not while another KaSH runs from there.
+
+On macOS, an organization can set the updates with a configuration profile, in the preferences domain `app.kash`.
+Only the values that a profile imposes are read:
+
+[cols="1,1,3"]
+|===
+|Key |Type |What it does
+
+|`UpdatesDisabled`
+|Boolean
+|Turns the updates off.
+
+|`UpdateCheck`
+|String
+|`hourly`, `daily`, `weekly` or `manually`: how often KaSH looks, which the user cannot change.
+
+|`UpdateAction`
+|String
+|`notify`, `download` or `install-on-quit`: what KaSH does with a version it finds, which the user cannot change.
+
+|`UpdateFeedURL`
+|String
+|The `https` address of another `latest.json`, a mirror for instance.
+The disk image it names must still be signed by Kodein and notarized.
+|===
 
 == Building
 

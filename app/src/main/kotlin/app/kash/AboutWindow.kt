@@ -1,5 +1,11 @@
 package app.kash
 
+import androidx.compose.runtime.collectAsState
+import app.kash.core.UpdateState
+import app.kash.core.UpdateUnavailable
+import app.kash.update.UpdateControls
+import app.kash.update.canCheck
+import app.kash.update.updateStatus
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -119,7 +125,7 @@ internal fun takeSettingsItem(onSettings: () -> Unit) {
  * A window of its own, which is closed with its button, Escape or ⌘W; it does not keep anything.
  */
 @Composable
-internal fun AboutWindow(chromiumVersion: String?, onClose: () -> Unit) {
+internal fun AboutWindow(chromiumVersion: String?, updates: UpdateControls, onClose: () -> Unit) {
     val title = strings.aboutTitle(APP_NAME)
     val state = rememberWindowState(position = WindowPosition(Alignment.Center), size = DpSize(ABOUT_SIZE.width, ABOUT_SIZE.height + TITLE_BAR_HEIGHT))
     DecoratedWindow(
@@ -138,20 +144,29 @@ internal fun AboutWindow(chromiumVersion: String?, onClose: () -> Unit) {
         // The size of the text that Settings › Appearance gives, inside the window (UiScaled).
         UiScaled {
             TitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
-            AboutContent(chromiumVersion)
+            AboutContent(chromiumVersion, updates = updates)
         }
     }
 }
 
 /** The size of what the About window shows under its title bar. */
-internal val ABOUT_SIZE = DpSize(360.dp, 360.dp)
+internal val ABOUT_SIZE = DpSize(360.dp, 400.dp)
 
 // The height of Jewel's title bar.
 private val TITLE_BAR_HEIGHT = 40.dp
 
-/** What the About window shows, apart from the window: [chromiumVersion] is the running Chromium's, [branch] the one it was built on. */
+/**
+ * What the About window shows, apart from the window: [chromiumVersion] is the running Chromium's, [branch] the one it was built on. Where the
+ * updates are is said under the versions, with a link that looks for one, except for a KaSH that does not update itself (one that runs from
+ * Gradle).
+ */
 @Composable
-internal fun AboutContent(chromiumVersion: String? = null, modifier: Modifier = Modifier, branch: String = BuildConfig.GIT_BRANCH) {
+internal fun AboutContent(
+    chromiumVersion: String? = null,
+    modifier: Modifier = Modifier,
+    branch: String = BuildConfig.GIT_BRANCH,
+    updates: UpdateControls = UpdateControls.NONE,
+) {
     val colors = Kash.colors
     val strings = strings
     val logo = remember { AppIcon.painter() }
@@ -177,6 +192,23 @@ internal fun AboutContent(chromiumVersion: String? = null, modifier: Modifier = 
         chromiumText(strings, chromiumVersion)?.let { chromium ->
             Spacer(Modifier.height(2.dp))
             Text(chromium, color = colors.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
+        val update = updates.state.collectAsState().value
+        if ((update as? UpdateState.Unavailable)?.reason != UpdateUnavailable.NOT_PACKAGED) {
+            Spacer(Modifier.height(10.dp))
+            val action = remember(update) { updates.policy().action }
+            Text(updateStatus(strings, update, action), color = colors.muted, fontSize = 12.sp, textAlign = TextAlign.Center)
+            if (canCheck(update)) {
+                Text(
+                    buildAnnotatedString {
+                        withLink(LinkAnnotation.Clickable("check", TextLinkStyles(SpanStyle(color = colors.accent, textDecoration = TextDecoration.Underline))) { updates.onCheck() }) {
+                            append(strings.checkForUpdates)
+                        }
+                    },
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
         Spacer(Modifier.height(20.dp))
         Text(

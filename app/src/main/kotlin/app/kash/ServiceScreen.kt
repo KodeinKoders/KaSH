@@ -124,9 +124,12 @@ fun ServiceButtons(service: Service, tab: BrowserTab?, onToggleMute: () -> Unit,
     }
 }
 
-/** The title bar's button that installs the new version of the selected service's plugin: [description] says which; disabled while [updating]. */
+/**
+ * The title bar's button that installs a new version, of the selected service's plugin or of KaSH: [description] says which, [label] is its text
+ * (Update by default); disabled while [updating].
+ */
 @Composable
-private fun UpdateButton(description: String, updating: Boolean, onClick: () -> Unit) {
+internal fun UpdateButton(description: String, updating: Boolean, onClick: () -> Unit, label: String? = null) {
     val shape = RoundedCornerShape(4.dp)
     Tooltip({ Text(description) }) {
         Row(
@@ -143,7 +146,7 @@ private fun UpdateButton(description: String, updating: Boolean, onClick: () -> 
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             KashIcon(KashIcons.ArrowUp, Color.White, size = 12.dp)
-            Text(if (updating) strings.updating else strings.update, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(if (updating) strings.updating else label ?: strings.update, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
     }
 }
