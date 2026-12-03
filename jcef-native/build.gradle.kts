@@ -365,6 +365,9 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
             "PATH" to path,
             "JAVA_HOME" to javaHome.get().asFile.absolutePath,
             "PYTHONPATH" to pythonPath.get().asFile.absolutePath,
+            // Keeps the bytecode of sitecustomize.py out of the checkout, as on Windows: the Python of the Command Line Tools writes it in
+            // ~/Library/Caches, but another one (GitHub's Mac) writes it next to it, and the tree was dirty.
+            "PYTHONDONTWRITEBYTECODE" to "1",
             // Keeps tar from adding the `._` files of macOS's extended attributes, as JetBrains' build script does.
             "COPYFILE_DISABLE" to "1",
         )
@@ -416,6 +419,9 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
         environment[pathKey] = listOf(antDirectory.get().dir("bin").asFile.absolutePath, python.absolutePath, environment[pathKey].orEmpty()).joinToString(";")
         environment["JAVA_HOME"] = jdk.absolutePath
         environment["PYTHONPATH"] = pythonPath.get().asFile.absolutePath
+        // Python would write the bytecode of sitecustomize.py next to it, in the checkout (`python/__pycache__`), which made the tree dirty and
+        // the version of a build one more than the commit's (AboutWindowTest failed on the CI).
+        environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["PYTHON_EXECUTABLE"] = python.resolve("python.exe").absolutePath
         environment["JCEF_BUILD_ONLY_IN_PROCESS"] = "1"
         // What build.xml reads: the module-info for ARM64 (only for JetBrains' modular SDK, which is not built here).

@@ -64,9 +64,16 @@ KaSH's own notifications go away after a few seconds, or stay until they are clo
 The window opens again where it was, as big and in the mode it was in (floating, maximized, full screen) when KaSH was closed.
 
 
+== Installing
+
+Each https://github.com/KodeinKoders/KaSH/releases[release] has a disk image for macOS (Apple silicon), signed and notarized by Apple, and an installer for Windows on each processor (`x64`, `arm64`), signed.
+On macOS, open the disk image and drag KaSH into Applications.
+On Windows, the installer installs KaSH for the user who runs it, without an administrator.
+KaSH does not update itself yet: a new version is installed over the one that is there, and keeps its services and settings.
+
 == Building
 
-KaSH builds and runs on macOS (Apple silicon) and on Windows (ARM64; x64 is prepared but was not built yet), each built on its own system.
+KaSH builds and runs on macOS (Apple silicon) and on Windows (ARM64, and x64, which only the CI builds, and which was not tried yet), each built on its own system.
 JCEF is built from sources, from the `jcef` git submodule: JetBrains publishes the jar of JCEF, but not its native libraries.
 
 CEF is not the official build, which leaves the proprietary codecs out, but Kodein's, https://github.com/KodeinKoders/BoCEFwPC[BoCEFwPC], which has them: the services can play their MP4 videos (H.264, AAC).
@@ -128,7 +135,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 ----
 
 It refuses to while the installed KaSH is running.
-Nothing is signed: Windows' SmartScreen may warn about an installer downloaded from the Internet.
+An installer built this way is not signed (only the releases are): Windows' SmartScreen may warn about it once it is copied from another machine.
 
 [IMPORTANT]
 ====
