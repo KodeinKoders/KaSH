@@ -317,7 +317,7 @@ internal fun UpdatesSection(draft: Settings, updates: UpdateControls, onChange: 
     val action = if (policy.actionManaged) policy.action else draft.updateAction
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         SectionTitle(s.updates)
-        Text(updateStatus(s, state, action), Modifier.semantics { contentDescription = s.updates + ": " + updateStatus(s, state, action) })
+        Text(updateStatus(s, state, action))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             when (state) {
                 is UpdateState.Available -> DefaultButton(onClick = updates.onDownload) { Text(s.downloadNow) }
