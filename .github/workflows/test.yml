@@ -62,6 +62,12 @@ jobs:
       - name: Build
         run: ./gradlew --stacktrace --scan build
         shell: bash
+      # What the build wrote in the checkout that git does not ignore: it makes the tree dirty, and the version one more than the commit's, which
+      # AboutWindowTest refuses.
+      - name: Show what the build wrote in the checkout
+        if: failure()
+        run: git status --porcelain --ignore-submodules=dirty --untracked-files=all
+        shell: bash
       # The log only names the tests that fail: their messages are in the reports.
       - name: Upload the test reports
         if: failure()
