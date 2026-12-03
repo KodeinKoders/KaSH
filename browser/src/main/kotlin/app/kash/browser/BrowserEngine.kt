@@ -59,6 +59,14 @@ public class BrowserEngine private constructor(
     private val createdBrowsers = HashSet<CefBrowser>()
     private val closeOnCreation = HashMap<CefBrowser, BrowserTab>()
 
+    // Every browser that Chromium created and has not closed yet (until onBeforeClose): the tabs', the popups that stay in KaSH, DevTools. JCEF
+    // stops Chromium only once every one of them is closed, and KaSH waited 20 s for it at a quit: the log says which ones were left (shutdown).
+    private val openBrowsers = ConcurrentHashMap<CefBrowser, OpenBrowser>()
+
+    // When the quit began (shutdown), 0 before: each browser that closes after it is logged, with how long it took.
+    @Volatile
+    private var shutdownStart = 0L
+
     // Watches the browser being created (see watchCreation): one that Chromium refuses never comes to onAfterCreated.
     private val creationWatch = Executors.newSingleThreadScheduledExecutor { runnable -> Thread(runnable, "KaSH-browser-creation").apply { isDaemon = true } }
 
@@ -129,6 +137,7 @@ public class BrowserEngine private constructor(
                 val closed = synchronized(pendingCreations) {
                     closeOnCreation.remove(browser) ?: null.also { if (tabs.containsKey(browser)) createdBrowsers += browser }
                 }
+                openBrowsers[browser] = OpenBrowser(closed ?: tabs[browser], System.nanoTime())
                 if (closed != null) {
                     browser.close(true)
                     creationEnded(closed)
@@ -137,6 +146,12 @@ public class BrowserEngine private constructor(
                 val tab = tabs[browser] ?: return
                 tab.created()
                 creationEnded(tab)
+            }
+
+            override fun onBeforeClose(browser: CefBrowser) {
+                val open = openBrowsers.remove(browser) ?: return
+                val start = shutdownStart
+                if (start != 0L) logger.info("{} closed {} ms after the quit began", open.description, (System.nanoTime() - start) / 1_000_000)
             }
 
             // A window that a service's page opens: a link to another site goes to the system's browser (see popupTarget). A window that a popup
@@ -285,8 +300,9 @@ public class BrowserEngine private constructor(
         val elapsed = { (System.nanoTime() - start) / 1_000_000 }
         // Each step goes on when the one before fails: Chromium is stopped whatever happened to a profile.
         val step = { name: String, action: () -> Unit -> runCatching(action).onFailure { logger.error("{} failed", name, it) } }
+        shutdownStart = start
         creationWatch.shutdownNow()
-        logger.info("Closing {} profiles", profiles.size)
+        logger.info("Closing {} profiles, {} browsers open: {}", profiles.size, openBrowsers.size, openBrowsers.values.joinToString { it.description })
         // Every profile's cookies are written at once, and each profile waits for its own, 5 s at most in all: one after the other, 5 s each, many
         // services went past the watchdog of the quit (haltIfNotQuitIn), which stopped the process before Chromium.
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
@@ -299,7 +315,19 @@ public class BrowserEngine private constructor(
         if (terminated.await(timeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)) {
             logger.info("Chromium stopped after {} ms", elapsed())
         } else {
-            logger.warn("Chromium did not stop in {}", timeout)
+            logger.warn("Chromium did not stop in {}: JCEF stops it once every browser is closed, and {} were not", timeout, openBrowsers.size)
+            openBrowsers.forEach { (browser, open) ->
+                logger.warn(
+                    "  {} (#{}), created {} min before the quit, {}{}", open.description, browser.identifier,
+                    (start - open.createdAt) / 60_000_000_000, if (browser.isClosing) "closing" else "never asked to close",
+                    open.tab?.let { if (it.wasShown) ", shown" else ", never shown" }.orEmpty(),
+                )
+            }
+            synchronized(pendingCreations) {
+                if (creating != null || closeOnCreation.isNotEmpty()) {
+                    logger.warn("  Browsers being created: {}, closed once created: {}", creating?.profile?.directory?.fileName, closeOnCreation.size)
+                }
+            }
         }
     }
 
@@ -406,4 +434,12 @@ internal fun realPath(path: Path): Path {
     while (existing != null && !Files.exists(existing)) existing = existing.parent
     if (existing == null) return absolute
     return existing.toRealPath().resolve(existing.relativize(absolute))
+}
+
+/**
+ * A browser that Chromium created and has not closed yet: the page of [tab], or a window that Chromium opened itself (a popup that stays in
+ * KaSH, DevTools) when it is null, created at [createdAt] ([System.nanoTime]). Its [description] names the profile, never the page's address.
+ */
+private class OpenBrowser(val tab: BrowserTab?, val createdAt: Long) {
+    val description: String = tab?.let { "The page of ${it.profile.directory.fileName}" } ?: "A window of Chromium (a popup or DevTools)"
 }

@@ -66,7 +66,6 @@ private val QUIT_TIMEOUT = 60.seconds
 fun main() {
     // Before anything uses AWT: the menu bar of macOS is named by what this says when it starts.
     nameApplication()
-    logger.info("KaSH runs on {} {} in {}", System.getProperty("java.vendor"), System.getProperty("java.runtime.version"), System.getProperty("java.home"))
     desktopIntegration.prepareProcess()
     // The icon of the Dock and of the application switcher, instead of the one of Java (KaSH.app has it from its bundle).
     AppIcon.installInDock()
@@ -82,6 +81,12 @@ fun main() {
         JOptionPane.showMessageDialog(null, stringsOf(file.load().settings.language).alreadyRunning, "KaSH", JOptionPane.WARNING_MESSAGE)
         exitProcess(1)
     }
+    // Once the directory is KaSH's alone: a second KaSH, refused above, would have moved this one's log.
+    logToFile(directories.logs)
+    logger.info(
+        "KaSH {} ({}) runs on {} {} in {}", BuildConfig.VERSION, BuildConfig.GIT_COMMIT,
+        System.getProperty("java.vendor"), System.getProperty("java.runtime.version"), System.getProperty("java.home"),
+    )
     // KaSH sometimes could not be quit, which could not be made to happen again: what the threads do is written when Swing's thread is stuck.
     watchEventThread(directories.hangs)
     // The profiles of the services that were deleted or erased are deleted before Chromium starts, which could still hold their files.

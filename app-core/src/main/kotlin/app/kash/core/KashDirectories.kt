@@ -18,6 +18,9 @@ public class KashDirectories(public val support: Path) {
     /** What the threads did when KaSH was stuck (Swing's thread that did not answer, a quit that did not end): to find out where. */
     public val hangs: Path get() = support.resolve("hangs")
 
+    /** KaSH's log, a file per launch ([LogFiles]): what the application that Launch Services opens prints is lost otherwise. */
+    public val logs: Path get() = support.resolve("logs")
+
     /**
      * The root of the browser profiles: Chromium's `root_cache_path`, which also holds what is not a profile's (the components it downloads,
      * the GPU caches), and the lock that keeps a second KaSH from using the same profiles.

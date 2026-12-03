@@ -65,6 +65,9 @@ public class BrowserTab internal constructor(
     @Volatile
     private var shownOnce = false
 
+    /** Whether the page was ever shown (its view in a window): for the log, when its browser does not close at quit (BrowserEngine.shutdown). */
+    internal val wasShown: Boolean get() = shownOnce
+
     init {
         // While the page is shown, its size is the view's: it is the size of the pages that are not (hiddenSize). Shown or hidden, its size is
         // given again (see applyHiddenSize).
