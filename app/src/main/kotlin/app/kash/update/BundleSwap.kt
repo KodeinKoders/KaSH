@@ -1,7 +1,6 @@
 package app.kash.update
 
 import org.slf4j.LoggerFactory
-import java.io.File
 import java.io.IOException
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -59,9 +58,29 @@ private fun renameSwap(from: Path, to: Path): Int = Arena.ofConfined().use { are
 }
 
 /**
- * Starts what finishes an update once the application has exited, in a process of its own that outlives it (`trap '' HUP`): it waits for [pid]
- * (60 s at most), deletes [old] (the previous version, where the new one waited), tells Launch Services of [app], and opens it again when
- * [relaunch]. What it prints goes to [log]. A launch that finds [old] still there deletes it (see [Updater]).
+ * What finishes an update once the application has exited ([startFinisher]), started before the bundles are swapped, which then waits for
+ * [proceed] (the swap was made) or [cancel] (it was not, or the application ended before saying: the end of its input is a cancel).
+ */
+internal class Finisher(val process: Process) {
+    /** The bundles were swapped: once the application has exited, the old version is deleted and the new one opened when asked. */
+    fun proceed() = say("go")
+
+    /** Nothing was swapped: the finisher ends and changes nothing. */
+    fun cancel() = say("stop")
+
+    private fun say(word: String) {
+        runCatching { process.outputStream.use { it.write("$word\n".toByteArray()) } }
+            .onFailure { logger.warn("The finisher of the update could not be told {}", word, it) }
+    }
+}
+
+/**
+ * Starts what finishes an update once the application has exited, in a process of its own that outlives it (`trap '' HUP`), **before the
+ * bundles are swapped**: once they are, the runtime that runs would start a process with the `jspawnhelper` of the new version's runtime, which
+ * refuses a JVM of another build ("Failed to exec spawn helper": measured with an update from the JetBrains Runtime 25.0.4.1 to 25.0.5.1). It
+ * waits to be told to [Finisher.proceed] (it ends at once, changing nothing, on anything else), then for [pid] (60 s at most), deletes [old] (the
+ * previous version, where the new one waited), tells Launch Services of [app], and opens it again when [relaunch]. What it prints goes to [log].
+ * A launch that finds [old] still there deletes it (see [Updater]).
  */
 internal fun startFinisher(
     pid: Long,
@@ -71,10 +90,12 @@ internal fun startFinisher(
     log: Path,
     open: List<String> = listOf("/usr/bin/open"),
     register: String = LSREGISTER,
-): Process {
+): Finisher {
     Files.createDirectories(log.parent)
     val script = """
         trap '' HUP
+        read -r decision
+        if [ "${'$'}decision" != go ]; then echo "The update was not installed: nothing to finish"; exit 0; fi
         i=0
         while kill -0 "${'$'}1" 2>/dev/null && [ ${'$'}i -lt 300 ]; do sleep 0.2; i=${'$'}((i + 1)); done
         echo "KaSH ${'$'}1 has exited: deleting ${'$'}2"
@@ -84,9 +105,12 @@ internal fun startFinisher(
     """.trimIndent()
     // $0 of the script is the application, and the command that opens it is the arguments after the first five.
     val arguments = listOf(pid.toString(), old.toString(), app.toString(), relaunch.toString(), register)
-    return ProcessBuilder(listOf("/bin/sh", "-c", script, app.toString()) + arguments + open + app.toString())
-        .redirectInput(ProcessBuilder.Redirect.from(File("/dev/null")))
-        .redirectErrorStream(true)
-        .redirectOutput(ProcessBuilder.Redirect.to(log.toFile()))
-        .start()
+    // Its input is a pipe from this process: what it is told, or its end when this process ends first.
+    return Finisher(
+        ProcessBuilder(listOf("/bin/sh", "-c", script, app.toString()) + arguments + open + app.toString())
+            .redirectInput(ProcessBuilder.Redirect.PIPE)
+            .redirectErrorStream(true)
+            .redirectOutput(ProcessBuilder.Redirect.to(log.toFile()))
+            .start(),
+    )
 }

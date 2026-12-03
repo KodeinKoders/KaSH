@@ -67,14 +67,14 @@ internal object NoInstallation : Installation {
 
 /**
  * The bundle of macOS: the disk image is checked by [verifier] and the application in it is copied next to the one that runs
- * ([BundleLocation.Installed.staged]), which it is swapped with when the application quits ([swapBundles]); [finish] then deletes the old one
- * and opens the new one when asked.
+ * ([BundleLocation.Installed.staged]), which it is swapped with when the application quits ([swapBundles]); [finish], started before the swap
+ * (see [startFinisher]), then deletes the old one and opens the new one when asked.
  */
 internal class MacBundleInstallation(
     private val bundle: BundleLocation,
     private val verifier: UpdateVerifier,
     private val updates: Path,
-    private val finish: (pid: Long, old: Path, app: Path, relaunch: Boolean, log: Path) -> Unit =
+    private val finish: (pid: Long, old: Path, app: Path, relaunch: Boolean, log: Path) -> Finisher =
         { pid, old, app, relaunch, log -> startFinisher(pid, old, app, relaunch, log) },
 ) : Installation {
     override val target = UpdateTarget.MACOS
@@ -102,12 +102,20 @@ internal class MacBundleInstallation(
 
     override fun installAtExit(version: AppVersion, relaunch: Boolean): Boolean {
         val installed = bundle as? BundleLocation.Installed ?: return false
+        // Before the swap, from the runtime of the version that runs (see startFinisher); nothing is swapped when it cannot be started.
+        val finisher = try {
+            finish(ProcessHandle.current().pid(), installed.staged, installed.app, relaunch, updates.resolve("install.log"))
+        } catch (e: Exception) {
+            logger.warn("Could not install KaSH {}: the finisher could not be started", version, e)
+            return false
+        }
         return try {
             swapBundles(installed.staged, installed.app)
             logger.info("KaSH {} is installed in {}", version, installed.app)
-            finish(ProcessHandle.current().pid(), installed.staged, installed.app, relaunch, updates.resolve("install.log"))
+            finisher.proceed()
             true
         } catch (e: Exception) {
+            finisher.cancel()
             logger.warn("Could not install KaSH {}", version, e)
             false
         }

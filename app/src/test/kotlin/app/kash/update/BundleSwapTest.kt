@@ -77,9 +77,10 @@ class BundleSwapTest {
             open = listOf("/bin/sh", "-c", "echo \"$1\" > '$opened'", "open"),
             register = "/usr/bin/true",
         )
-        // The application still runs: the old version is still there.
+        // Told once the bundles are swapped; the application still runs: the old version is still there.
+        finisher.proceed()
         assertTrue(Files.exists(staged))
-        assertTrue(finisher.waitFor(30, TimeUnit.SECONDS), "the finisher did not end: ${log.readText()}")
+        assertTrue(finisher.process.waitFor(30, TimeUnit.SECONDS), "the finisher did not end: ${log.readText()}")
         assertFalse(application.isAlive)
         assertFalse(Files.exists(staged), log.readText())
         assertEquals(installed.toString(), opened.readText().trim())
@@ -94,8 +95,36 @@ class BundleSwapTest {
             ProcessBuilder("true").start().apply { waitFor() }.pid(), staged, installed, relaunch = false,
             folder.resolve("install.log"), open = listOf("touch", opened.toString()), register = "/usr/bin/true",
         )
-        assertTrue(finisher.waitFor(30, TimeUnit.SECONDS))
+        finisher.proceed()
+        assertTrue(finisher.process.waitFor(30, TimeUnit.SECONDS))
         assertFalse(Files.exists(staged))
         assertFalse(Files.exists(opened))
+    }
+
+    @Test
+    fun theFinisherChangesNothingWhenTheSwapWasNotMade() {
+        bundle(staged, "new")
+        val opened = folder.resolve("opened")
+        val finisher = startFinisher(
+            ProcessBuilder("true").start().apply { waitFor() }.pid(), staged, installed, relaunch = true,
+            folder.resolve("install.log"), open = listOf("touch", opened.toString()), register = "/usr/bin/true",
+        )
+        finisher.cancel()
+        assertTrue(finisher.process.waitFor(30, TimeUnit.SECONDS))
+        assertEquals("new", versionAt(staged))
+        assertFalse(Files.exists(opened))
+    }
+
+    @Test
+    fun theFinisherChangesNothingWhenTheApplicationEndsWithoutSaying() {
+        bundle(staged, "new")
+        val finisher = startFinisher(
+            ProcessBuilder("true").start().apply { waitFor() }.pid(), staged, installed, relaunch = false,
+            folder.resolve("install.log"), open = listOf("true"), register = "/usr/bin/true",
+        )
+        // What the end of the application does to the pipe.
+        finisher.process.outputStream.close()
+        assertTrue(finisher.process.waitFor(30, TimeUnit.SECONDS))
+        assertEquals("new", versionAt(staged))
     }
 }

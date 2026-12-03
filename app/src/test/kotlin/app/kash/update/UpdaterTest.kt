@@ -80,7 +80,7 @@ class UpdaterTest {
     private fun updater(feed: java.net.URI, location: BundleLocation = bundle, current: String = "1.0.10") = Updater(
         directories, AppVersion.parse(current), { settings }, scope, UpdateHttp("1.0.10"),
         managed = { managed },
-        installation = MacBundleInstallation(location, verifier, directories.updates, finish = { _, _, _, relaunch, _ -> finished += relaunch }),
+        installation = MacBundleInstallation(location, verifier, directories.updates, finish = { _, _, _, relaunch, _ -> finished += relaunch; Finisher(ProcessBuilder("cat").redirectOutput(ProcessBuilder.Redirect.DISCARD).start()) }),
         feedOverride = feed, firstCheckDelay = 0.milliseconds,
     )
 
