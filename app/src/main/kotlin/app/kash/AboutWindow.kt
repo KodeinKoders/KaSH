@@ -75,6 +75,13 @@ internal fun commitDateText(strings: Strings, date: String = BuildConfig.GIT_COM
     null
 }
 
+/**
+ * What the About window says of the Chromium that shows the pages: its version as the running CEF gives it (`Chromium 150.0.7871.290`), `null`
+ * when it gives none (`BrowserEngine.chromiumVersion` is then `unknown`), and it is not shown.
+ */
+internal fun chromiumText(strings: Strings, version: String?): String? =
+    if (version.isNullOrBlank() || version == "unknown") null else strings.aboutChromium(version)
+
 private val COMMIT_DATE_FORMAT = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm")
 
 /**
@@ -108,11 +115,11 @@ internal fun takeSettingsItem(onSettings: () -> Unit) {
 }
 
 /**
- * The About window: the logo, the name, the version and the commit, and who made it, with a link. A window of its own, which is closed with its
- * button, Escape or ⌘W; it does not keep anything.
+ * The About window: the logo, the name, the version and the commit, the version of Chromium ([chromiumVersion]), and who made it, with a link.
+ * A window of its own, which is closed with its button, Escape or ⌘W; it does not keep anything.
  */
 @Composable
-internal fun AboutWindow(onClose: () -> Unit) {
+internal fun AboutWindow(chromiumVersion: String?, onClose: () -> Unit) {
     val title = strings.aboutTitle(APP_NAME)
     val state = rememberWindowState(position = WindowPosition(Alignment.Center), size = DpSize(ABOUT_SIZE.width, ABOUT_SIZE.height + TITLE_BAR_HEIGHT))
     DecoratedWindow(
@@ -131,20 +138,20 @@ internal fun AboutWindow(onClose: () -> Unit) {
         // The size of the text that Settings › Appearance gives, inside the window (UiScaled).
         UiScaled {
             TitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
-            AboutContent()
+            AboutContent(chromiumVersion)
         }
     }
 }
 
 /** The size of what the About window shows under its title bar. */
-internal val ABOUT_SIZE = DpSize(360.dp, 340.dp)
+internal val ABOUT_SIZE = DpSize(360.dp, 360.dp)
 
 // The height of Jewel's title bar.
 private val TITLE_BAR_HEIGHT = 40.dp
 
-/** What the About window shows, apart from the window; [branch] is the one it was built on. */
+/** What the About window shows, apart from the window: [chromiumVersion] is the running Chromium's, [branch] the one it was built on. */
 @Composable
-internal fun AboutContent(modifier: Modifier = Modifier, branch: String = BuildConfig.GIT_BRANCH) {
+internal fun AboutContent(chromiumVersion: String? = null, modifier: Modifier = Modifier, branch: String = BuildConfig.GIT_BRANCH) {
     val colors = Kash.colors
     val strings = strings
     val logo = remember { AppIcon.painter() }
@@ -166,6 +173,10 @@ internal fun AboutContent(modifier: Modifier = Modifier, branch: String = BuildC
         commitDateText(strings)?.let { committed ->
             Spacer(Modifier.height(2.dp))
             Text(committed, color = colors.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
+        }
+        chromiumText(strings, chromiumVersion)?.let { chromium ->
+            Spacer(Modifier.height(2.dp))
+            Text(chromium, color = colors.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
         }
         Spacer(Modifier.height(20.dp))
         Text(

@@ -25,12 +25,13 @@ import kotlin.test.assertTrue
 class AboutWindowTest {
     @Test
     fun theWindowShowsTheLogoTheNameTheVersionAndTheCredits() = runComposeUiTest {
-        setContent { KashTheme(false) { AboutContent() } }
+        setContent { KashTheme(false) { AboutContent(chromiumVersion = "150.0.7871.290") } }
 
         onNodeWithContentDescription("KaSH logo").assertIsDisplayed()
         onNodeWithText("KaSH").assertIsDisplayed()
         onNodeWithText(versionText(English)).assertIsDisplayed()
         onNodeWithText(commitDateText(English)!!).assertIsDisplayed()
+        onNodeWithText("Chromium 150.0.7871.290").assertIsDisplayed()
         onNodeWithText("Made with love by Kodein Koders").assertIsDisplayed()
     }
 
@@ -67,6 +68,13 @@ class AboutWindowTest {
         assertEquals("Version 1.2.3 (abc1234)", versionText(English, "1.2.3", "abc1234"))
         assertEquals("Version 1.2.3", versionText(English, "1.2.3", "unknown"))
         assertEquals("Version 1.2.3", versionText(English, "1.2.3", ""))
+    }
+
+    @Test
+    fun chromiumsVersionIsSaidWhenCefGivesOne() {
+        assertEquals("Chromium 150.0.7871.290", chromiumText(English, "150.0.7871.290"))
+        assertNull(chromiumText(English, "unknown"))
+        assertNull(chromiumText(English, null))
     }
 
     // The checkout that the test runs in, which the build was made from.

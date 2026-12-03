@@ -344,7 +344,7 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                     )
                 }
             }
-            if (model.aboutOpen) AboutWindow(onClose = { model.aboutOpen = false })
+            if (model.aboutOpen) AboutWindow(engine.chromiumVersion, onClose = { model.aboutOpen = false })
             if (model.settingsOpen) {
                 SettingsWindow(model, notifier, icons, onClose = { model.settingsOpen = false; model.cacheReset.clear() })
             }

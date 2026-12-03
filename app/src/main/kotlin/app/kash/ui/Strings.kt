@@ -277,6 +277,7 @@ interface Strings {
     fun aboutVersion(version: String): String
     fun aboutBranch(branch: String): String
     fun aboutCommitted(date: String): String
+    fun aboutChromium(version: String): String
     val aboutMadeBy: String
 
     // What the main window shows while KaSH quits
@@ -536,6 +537,7 @@ object French : Strings {
     override fun aboutVersion(version: String) = "Version $version"
     override fun aboutBranch(branch: String) = "Branche $branch"
     override fun aboutCommitted(date: String) = "Commit du $date"
+    override fun aboutChromium(version: String) = "Chromium $version"
     override val aboutMadeBy = "Fait avec amour par "
     override val quittingKash = "Fermeture de KaSH…"
 
@@ -796,6 +798,7 @@ object English : Strings {
     override fun aboutVersion(version: String) = "Version $version"
     override fun aboutBranch(branch: String) = "Branch $branch"
     override fun aboutCommitted(date: String) = "Committed: $date"
+    override fun aboutChromium(version: String) = "Chromium $version"
     override val aboutMadeBy = "Made with love by "
     override val quittingKash = "Quitting KaSH…"
 
