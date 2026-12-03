@@ -1,0 +1,373 @@
+name: release
+
+# A disk image signed with the Developer ID of Kodein and notarized, with the application in it notarized too (`./gradlew :app:notarize`, which
+# signs Chromium's helpers and framework with `signJcef`), and an installer of Windows for each processor signed with KODEIN's certificate of
+# Azure Artifact Signing (`./gradlew :app:signMsi`). As KaTTY's release.
+# A tag v* publishes them as a GitHub release (the tag must be v and the version of the build); a run started by hand only keeps them as artifacts
+# of the run.
+# Each system builds its own (jpackage only packages for the system and the processor that run it, and JCEF is built for them), and the last job
+# publishes them together, so that a release has every one of them or does not happen.
+# The secrets are the organization's: the certificate of the Developer ID as a base64 .p12 and its password, and an App Store Connect API key
+# (the content of its .p8 file, its key ID and its issuer ID), which belongs to the team and not to a person.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  macos:
+    runs-on: macOS-latest
+    timeout-minutes: 180
+    steps:
+      # The runner context is not known in the env of a job: the files of the run are named by a step.
+      - name: Name the files of the run
+        run: |
+          echo "KEYCHAIN=$RUNNER_TEMP/signing.keychain-db" >> "$GITHUB_ENV"
+          echo "API_KEY=$RUNNER_TEMP/notarization-api-key.p8" >> "$GITHUB_ENV"
+        shell: bash
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          # JCEF is built from the jcef submodule, which has vcpkg as a submodule of its own.
+          submodules: recursive
+          # The version is 1.0 and the number of commits before this one: a shallow clone would only count what it fetched.
+          fetch-depth: 0
+      - name: Set up JDK Temurin 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Install the tools that build JCEF
+        run: brew install cmake ninja pkgconf bison
+        shell: bash
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+      # A JetBrains Runtime with JCEF in Gradle's JDKs satisfies the toolchain, and buildJcef refuses it: one came back from the cache of the
+      # toolchains, saved before the build served the one without JCEF (build-logic). Deleted, Gradle downloads the right one.
+      - name: Remove the JetBrains Runtimes with JCEF
+        run: |
+          if [[ -d ~/.gradle/jdks ]]; then
+            find ~/.gradle/jdks -mindepth 2 -maxdepth 2 -type d -name '*_jcef*' | while read -r jdk; do
+              echo "Deleting $(dirname "$jdk")"
+              rm -rf "$(dirname "$jdk")"
+            done
+          fi
+        shell: bash
+      - name: Install the signing certificate
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          # A keychain of this run, with a password that nobody knows, unlocked for as long as the job may take.
+          keychain_password="$(openssl rand -base64 32)"
+          security create-keychain -p "$keychain_password" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$keychain_password" "$KEYCHAIN"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 -D > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          # The certificate is only valid with the intermediate authority that issued it, which the runner may not have.
+          curl -fsSL https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KEYCHAIN"
+          # codesign may use the key without a dialog, which nobody would answer.
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security find-identity -v -p codesigning "$KEYCHAIN"
+        shell: bash
+      - name: Install the notarization key
+        env:
+          APPSTORE_CONNECT_API_KEY: ${{ secrets.APPSTORE_CONNECT_API_KEY }}
+        run: printf '%s\n' "$APPSTORE_CONNECT_API_KEY" > "$API_KEY"
+        shell: bash
+      - name: Notarize
+        env:
+          KEY_ID: ${{ secrets.APPSTORE_CONNECT_API_KEY_ID }}
+          ISSUER_ID: ${{ secrets.APPSTORE_CONNECT_API_ISSUER_ID }}
+        run: >
+          ./gradlew --stacktrace :app:notarize
+          -Pcompose.desktop.mac.sign=true
+          "-Pcompose.desktop.mac.signing.identity=Kodein (DN74B8MP8V)"
+          "-Pcompose.desktop.mac.signing.keychain=$KEYCHAIN"
+          "-Pmacos.notarization.key=$API_KEY"
+          "-Pmacos.notarization.keyID=$KEY_ID"
+          "-Pmacos.notarization.issuerID=$ISSUER_ID"
+        shell: bash
+      # What Gatekeeper says of the disk image, and of the application that the user gets out of it, not of the one of the build folder: every
+      # Mach-O file of it signed with the Developer ID and the hardened runtime (Chromium's helpers and framework, which Compose does not sign,
+      # are signJcef's), and Chromium's programs executable (jpackage drops the bit of the resources: restoreExecutableBits gives it back).
+      - name: Check what Gatekeeper says
+        run: |
+          dmg="$(ls app/build/compose/binaries/main/dmg/*.dmg)"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
+          xcrun stapler validate "$dmg"
+          mount="$RUNNER_TEMP/dmg"
+          mkdir -p "$mount"
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg"
+          app="$mount/KaSH.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type exec --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          unsigned=0
+          while IFS= read -r -d '' file; do
+            if ! file -b "$file" | grep -q '^Mach-O'; then continue; fi
+            details="$(codesign -dvv "$file" 2>&1)" || true
+            if ! grep -q 'Authority=Developer ID Application: Kodein (DN74B8MP8V)' <<< "$details" || ! grep -q 'flags=.*runtime' <<< "$details"; then
+              echo "::error::$file is not signed with the Developer ID and the hardened runtime"
+              unsigned=1
+            fi
+          done < <(find "$app" -type f -print0)
+          for program in "$app/Contents/app/resources/jcef/Frameworks/"*.app/Contents/MacOS/* \
+            "$app/Contents/app/resources/jcef/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"; do
+            if [[ ! -x "$program" ]]; then
+              echo "::error::$program is not executable: Chromium could not start it"
+              unsigned=1
+            fi
+          done
+          hdiutil detach "$mount"
+          [[ $unsigned -eq 0 ]]
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+        shell: bash
+      # The tag of a release names its version, which the disk image has in its name: they must be the same.
+      - name: Check the version
+        run: |
+          name="$(basename "$DMG")"
+          version="${name#KaSH-}"
+          version="${version%.dmg}"
+          if [[ "$GITHUB_REF" == refs/tags/* && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not the version of the build: tag the commit v$version"
+            exit 1
+          fi
+          echo "Version $version"
+        shell: bash
+      # In a folder of their own, so that the artifact has them at its root, as the release will.
+      - name: Keep the disk image
+        run: |
+          mkdir -p app/build/release
+          cp "$DMG" app/build/release/
+        shell: bash
+      - name: Upload the disk image
+        uses: actions/upload-artifact@v7
+        with:
+          name: KaSH-dmg
+          path: app/build/release/*
+          if-no-files-found: error
+      - name: Remove the keychain and the key
+        if: always()
+        run: |
+          security delete-keychain "$KEYCHAIN" || true
+          rm -f "$API_KEY"
+        shell: bash
+
+  # On both processors that KaSH is built for, each on a machine of its own, as in the check workflow: JCEF is built for the processor that
+  # builds (with CEF for it), and the installer has the runtime of the machine.
+  windows:
+    strategy:
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    # What signs: Azure trusts the jobs of this environment of this repository (a federated credential of its application), and the environment
+    # only lets tags v* and main in, so a run of another branch fails here.
+    environment: release
+    permissions:
+      contents: read
+      # The token of GitHub that the job gives Azure for one of its own.
+      id-token: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          # JCEF is built from the jcef submodule, which has vcpkg as a submodule of its own.
+          submodules: recursive
+          # The version is 1.0 and the number of commits before this one: a shallow clone would only count what it fetched, and an installer only
+          # replaces one of a lower version.
+          fetch-depth: 0
+      # The JDK that runs Gradle: Temurin has none for Windows on ARM64, Zulu has (the build itself runs on the JetBrains Runtime of its toolchain).
+      - name: Set up JDK Zulu 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 25
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+      # As on macOS: a JetBrains Runtime with JCEF that the cache gave back would satisfy the toolchain, and buildJcef refuses it.
+      - name: Remove the JetBrains Runtimes with JCEF
+        run: |
+          if [[ -d ~/.gradle/jdks ]]; then
+            find ~/.gradle/jdks -mindepth 2 -maxdepth 2 -type d -name '*_jcef*' | while read -r jdk; do
+              echo "Deleting $(dirname "$jdk")"
+              rm -rf "$(dirname "$jdk")"
+            done
+          fi
+        shell: bash
+      # The application before it is signed: the step that signs then only signs and packages, in minutes, with a token of Azure that is fresh.
+      - name: Build the application
+        run: ./gradlew --stacktrace :app:createDistributable
+        shell: bash
+      # A Gradle that runs on an x64 JDK of the ARM64 machine (emulated) would build all of it for x64: the runtime of the application (jlink's, from
+      # the JDK that also gives jpackage's launcher), its launcher and JCEF must be for the processor that the installer is named after. The
+      # processor is the Machine field of their PE header.
+      - name: Check the processor of the application
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          machine() {
+            local offset
+            offset="$(od -An -tu4 -j60 -N4 "$1" | tr -d ' ')"
+            case "$(od -An -tx2 -j$((offset + 4)) -N2 "$1" | tr -d ' ')" in
+              8664) echo x64 ;;
+              aa64) echo arm64 ;;
+              *) echo unknown ;;
+            esac
+          }
+          application=app/build/compose/binaries/main/app/KaSH
+          files=("$application/KaSH.exe" "$application/runtime/bin/server/jvm.dll" "$application/app/resources/jcef/jcef.dll"
+            "$application/app/resources/jcef/jcef_helper.exe" "$application/app/resources/jcef/libcef.dll")
+          for file in "${files[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error::$file is missing: the build does not put it where it did"
+              exit 1
+            fi
+            found="$(machine "$file")"
+            echo "$file: $found"
+            if [[ "$found" != "$ARCH" ]]; then
+              echo "::error::$file is for $found, not $ARCH"
+              exit 1
+            fi
+          done
+        shell: bash
+      # Signs the application with Azure Artifact Signing, packages it and signs the installer (signMsi, with jsign: see app/build.gradle.kts). The
+      # token of Azure comes from the one of GitHub (OpenID Connect, no secret), exchanged for one that may only sign, and is only in this step.
+      - name: Sign and package
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $github = Invoke-RestMethod -Headers @{ Authorization = "bearer $env:ACTIONS_ID_TOKEN_REQUEST_TOKEN" } `
+            -Uri "$env:ACTIONS_ID_TOKEN_REQUEST_URL&audience=api://AzureADTokenExchange"
+          Write-Output "::add-mask::$($github.value)"
+          $azure = Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$env:AZURE_TENANT_ID/oauth2/v2.0/token" -Body @{
+            client_id = $env:AZURE_CLIENT_ID
+            scope = 'https://codesigning.azure.net/.default'
+            grant_type = 'client_credentials'
+            client_assertion_type = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer'
+            client_assertion = $github.value
+          }
+          Write-Output "::add-mask::$($azure.access_token)"
+          $env:KASH_WINDOWS_SIGNING_PASSWORD = $azure.access_token
+          # jsign takes the host of the endpoint.
+          $endpoint = ([Uri]$env:AZURE_SIGNING_ENDPOINT).Host
+          ./gradlew.bat --stacktrace :app:signMsi "-Pkash.windows.signing.keystore=$endpoint" "-Pkash.windows.signing.alias=$env:AZURE_SIGNING_ACCOUNT/$env:AZURE_SIGNING_PROFILE"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        shell: pwsh
+      # What Windows says of the signatures, from the installer itself: every executable and library that it installs has a valid signature (KODEIN's
+      # on what had none, Microsoft's or JetBrains' on the rest), and the installer, the launcher, JCEF and CEF, and kash_windows.dll in its jar,
+      # which are always Kodein's to sign, are KODEIN's and timestamped.
+      - name: Check the signatures
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Check($file, [switch]$Kodein) {
+            $signature = Get-AuthenticodeSignature -FilePath $file
+            $signer = if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { '' }
+            Write-Output "$($signature.Status) $file $signer"
+            if ($signature.Status -ne 'Valid') { Write-Output "::error::$file is not signed validly: $($signature.Status)"; exit 1 }
+            if ($Kodein -and ($signer -notmatch '^CN=KODEIN,' -or -not $signature.TimeStamperCertificate)) {
+              Write-Output "::error::$file is not signed by KODEIN with a timestamp: $signer"; exit 1
+            }
+          }
+          $msi = (Get-ChildItem app/build/compose/binaries/main/msi/KaSH-*.msi).FullName
+          Check $msi -Kodein
+          $installed = Join-Path $env:RUNNER_TEMP installed
+          $extraction = Start-Process msiexec.exe -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$installed`"" -Wait -PassThru
+          if ($extraction.ExitCode -ne 0) { Write-Output "::error::The installer could not be extracted: $($extraction.ExitCode)"; exit 1 }
+          $application = Join-Path $installed KaSH
+          Check (Join-Path $application KaSH.exe) -Kodein
+          $jcef = Join-Path $application 'app/resources/jcef'
+          foreach ($name in 'jcef.dll', 'jcef_helper.exe', 'libcef.dll') { Check (Join-Path $jcef $name) -Kodein }
+          Get-ChildItem -Recurse -File $application | Where-Object { $_.Extension -in '.exe', '.dll' } | ForEach-Object { Check $_.FullName }
+          $jar = (Get-ChildItem (Join-Path $application 'app/windows-*.jar')).FullName
+          $native = Join-Path $env:RUNNER_TEMP native
+          New-Item -ItemType Directory $native | Out-Null
+          tar.exe -xf $jar -C $native app/kash/windows/kash_windows.dll
+          Check (Join-Path $native 'app/kash/windows/kash_windows.dll') -Kodein
+        shell: pwsh
+      # Both machines make KaSH-<version>.msi: the name says the processor, in a folder of their own so that the artifact has them at its root.
+      - name: Keep the installer
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          msis=(app/build/compose/binaries/main/msi/KaSH-*.msi)
+          if [[ ${#msis[@]} -ne 1 || ! -f "${msis[0]}" ]]; then
+            echo "::error::One installer was expected, found: ${msis[*]}"
+            exit 1
+          fi
+          name="$(basename "${msis[0]}" .msi)"
+          mkdir -p app/build/release
+          cp "${msis[0]}" "app/build/release/$name-$ARCH.msi"
+          ls -l app/build/release
+        shell: bash
+      - name: Upload the installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: KaSH-msi-${{ matrix.arch }}
+          path: app/build/release/*
+          if-no-files-found: error
+
+  # Once every system has built its own: the files of one version, published together when the run is for a tag.
+  publish:
+    needs: [ macos, windows ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download what was built
+        uses: actions/download-artifact@v8
+        with:
+          pattern: KaSH-*
+          path: release
+          merge-multiple: true
+      # The disk image has the version that the macOS job checked against the tag: every file must be of it, and nothing else may be published.
+      - name: Check the files of the release
+        run: |
+          cd release
+          ls -l
+          dmgs=(KaSH-*.dmg)
+          if [[ ${#dmgs[@]} -ne 1 || ! -f "${dmgs[0]}" ]]; then
+            echo "::error::One disk image was expected, found: ${dmgs[*]}"
+            exit 1
+          fi
+          version="${dmgs[0]#KaSH-}"
+          version="${version%.dmg}"
+          expected=("KaSH-$version.dmg" "KaSH-$version-x64.msi" "KaSH-$version-arm64.msi")
+          for file in "${expected[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error::$file is missing: the systems did not build the same version"
+              exit 1
+            fi
+          done
+          files=(*)
+          if [[ ${#files[@]} -ne ${#expected[@]} ]]; then
+            echo "::error::The release would have other files than ${expected[*]}"
+            exit 1
+          fi
+        shell: bash
+      # A run started by hand publishes nothing: the files are the artifacts of the jobs.
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --title "KaSH $GITHUB_REF_NAME" --generate-notes
+        shell: bash

@@ -19,22 +19,142 @@ jobs:
 
   check:
     runs-on: macOS-latest
+    timeout-minutes: 180
     steps:
       - name: Check out
         uses: actions/checkout@v7
         with:
           # JCEF is built from the jcef submodule, which has vcpkg as a submodule of its own.
           submodules: recursive
-      - name: Set up JDK Temurin 17
+      - name: Set up JDK Temurin 25
         uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: 17
+          java-version: 25
       - name: Install the tools that build JCEF
         run: brew install cmake ninja pkgconf bison
         shell: bash
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
+      # A JetBrains Runtime with JCEF in Gradle's JDKs satisfies the toolchain, and buildJcef refuses it: one came back from the cache of the
+      # toolchains, saved before the build served the one without JCEF (build-logic). Deleted, Gradle downloads the right one.
+      - name: Remove the JetBrains Runtimes with JCEF
+        run: |
+          if [[ -d ~/.gradle/jdks ]]; then
+            find ~/.gradle/jdks -mindepth 2 -maxdepth 2 -type d -name '*_jcef*' | while read -r jdk; do
+              echo "Deleting $(dirname "$jdk")"
+              rm -rf "$(dirname "$jdk")"
+            done
+          fi
+        shell: bash
       - name: Build
         run: ./gradlew --stacktrace --scan build
         shell: bash
+      # The log only names the tests that fail: their messages are in the reports.
+      - name: Upload the test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          retention-days: 7
+
+  # Windows, on both processors that KaSH is built for: each machine builds JCEF and the installer for its own processor, since jpackage only
+  # packages for the system that runs it, and the tests run there. The installer, not signed, is kept as an artifact of the run.
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            arch: x64
+          - runner: windows-11-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          # JCEF is built from the jcef submodule, which has vcpkg as a submodule of its own.
+          submodules: recursive
+          # The whole history: the patch number of the version counts the commits, and an installer only replaces one of a lower version.
+          fetch-depth: 0
+      # The JDK that runs Gradle: Temurin has none for Windows on ARM64, Zulu has (the build itself runs on the JetBrains Runtime of its toolchain).
+      - name: Set up JDK Zulu 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: 25
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+      # As on macOS: a JetBrains Runtime with JCEF that the cache gave back would satisfy the toolchain, and buildJcef refuses it.
+      - name: Remove the JetBrains Runtimes with JCEF
+        run: |
+          if [[ -d ~/.gradle/jdks ]]; then
+            find ~/.gradle/jdks -mindepth 2 -maxdepth 2 -type d -name '*_jcef*' | while read -r jdk; do
+              echo "Deleting $(dirname "$jdk")"
+              rm -rf "$(dirname "$jdk")"
+            done
+          fi
+        shell: bash
+      - name: Build
+        run: ./gradlew --stacktrace --scan build :app:packageMsi
+        shell: bash
+      # The release's check, here where it runs on every branch: the launcher, the runtime and JCEF where the build puts them, and for the processor
+      # of the machine (the Machine field of their PE header). A Gradle on an x64 JDK of the ARM64 machine (emulated) would build all of it for x64.
+      - name: Check the processor of the application
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          machine() {
+            local offset
+            offset="$(od -An -tu4 -j60 -N4 "$1" | tr -d ' ')"
+            case "$(od -An -tx2 -j$((offset + 4)) -N2 "$1" | tr -d ' ')" in
+              8664) echo x64 ;;
+              aa64) echo arm64 ;;
+              *) echo unknown ;;
+            esac
+          }
+          application=app/build/compose/binaries/main/app/KaSH
+          files=("$application/KaSH.exe" "$application/runtime/bin/server/jvm.dll" "$application/app/resources/jcef/jcef.dll"
+            "$application/app/resources/jcef/jcef_helper.exe" "$application/app/resources/jcef/libcef.dll")
+          for file in "${files[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error::$file is missing: the build does not put it where it did"
+              exit 1
+            fi
+            found="$(machine "$file")"
+            echo "$file: $found"
+            if [[ "$found" != "$ARCH" ]]; then
+              echo "::error::$file is for $found, not $ARCH"
+              exit 1
+            fi
+          done
+          jars=("$application"/app/windows-*.jar)
+          if [[ ${#jars[@]} -ne 1 || ! -f "${jars[0]}" ]]; then
+            echo "::error::One jar of the windows module was expected (the release checks kash_windows.dll in it), found: ${jars[*]}"
+            exit 1
+          fi
+        shell: bash
+      # Kept even when a test failed, as long as it was made: it can be tried by hand.
+      - name: Keep the installer
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: KaSH-${{ matrix.runner }}
+          path: app/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: warn
+      # With the logs that the JVM writes when it crashes (`hs_err_pid*.log`, in the folder of the module whose tests it ran), which say where.
+      - name: Keep the test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-${{ matrix.runner }}
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+            **/hs_err_pid*.log
+          retention-days: 7

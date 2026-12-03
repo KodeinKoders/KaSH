@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    The entitlements of the application and of Chromium's helpers (signJcef), which run with the hardened runtime, as notarization requires (and
+    as Compose signs them even ad hoc). The JVM needs these three, which Compose gives when no file is set; Chromium's helpers need the same: V8
+    compiles JavaScript (allow-jit), SwiftShader writes the code of the GPU process (allow-unsigned-executable-memory), and the helpers load the
+    framework and its libraries, which are KaSH's but may be signed after them (disable-library-validation).
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>
