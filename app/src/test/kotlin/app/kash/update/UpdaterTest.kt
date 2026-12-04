@@ -13,7 +13,8 @@ import app.kash.core.UpdateUnavailable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -62,7 +63,9 @@ class UpdaterTest {
 
     @AfterTest
     fun clean() {
-        scope.cancel()
+        // Once its work has ended: the updater deletes its download after it said the state (a refusal, a failure), and on Windows that
+        // deletion and this one, at once, refused to delete the file (AccessDeniedException, seen on the CI's x64 machine).
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
         deleteRecursively(folder)
     }
 
