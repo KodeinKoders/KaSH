@@ -1,0 +1,29 @@
+diff --git a/native/util_mac.mm b/native/util_mac.mm
+--- a/native/util_mac.mm
++++ b/native/util_mac.mm
+@@ -25,6 +25,8 @@
+ #include "render_handler.h"
+ #include "temp_window.h"
+ #include "window_handler.h"
++// KaSH: LOG, for the focus taken from a closed browser's view (trace-browser-close.patch includes it too, and may be dropped).
++#include "include/base/cef_logging.h"
+ 
+ #include <chrono>
+ #include <thread>
+@@ -472,6 +474,16 @@
+ 
+ - (void)destroyCefBrowser {
+   [[NSNotificationCenter defaultCenter] removeObserver:self];
++  // KaSH: Chromium closes the browser once its view is released. The page shown, whose view has the focus of the application's window, once
++  // stayed open after its view was taken out of the window, while every hidden page closed: the focus is taken from the view first, so that the
++  // window keeps nothing of it.
++  NSWindow* window = [self window];
++  NSResponder* responder = [window firstResponder];
++  if ([responder isKindOfClass:[NSView class]] && [(NSView*)responder isDescendantOf:self]) {
++    const bool resigned = [window makeFirstResponder:nil];
++    LOG(WARNING) << "KaSH: browser #" << (cefBrowser ? cefBrowser->GetIdentifier() : 0) << "'s view had the focus of its window: "
++                 << (resigned ? "taken from it" : "it refused to give it up");
++  }
+   cefBrowser = nullptr;
+   [self removeFromSuperview];
+   // Also remove all subviews so the CEF objects are released.
