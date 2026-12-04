@@ -269,9 +269,9 @@ val patchJcef = tasks.register<PatchJcef>("patchJcef") {
 }
 
 // Configures and builds JCEF with CMake and Ninja, as JetBrains' `jb/tools/mac/build.sh` does with Xcode: Ninja only needs the Command Line Tools,
-// not Xcode. The CMake build downloads the CEF distribution into the submodule (`third_party/cef`) and builds the dependencies of the
-// out-of-process server with vcpkg (`third_party/vcpkg`, `third_party/thrift_compiler`), which the submodule ignores (`ignore = untracked` in
-// .gitmodules): the first build takes several minutes, the next ones only rebuild what changed.
+// not Xcode. Only JCEF in the process, on both systems (`JCEF_BUILD_ONLY_IN_PROCESS`): JetBrains' out-of-process server, which KaSH does not
+// use, would have CMake build Boost, Thrift, OpenSSL and libevent from their sources with vcpkg. CEF's distribution is in the submodule
+// (`third_party/cef`, see DownloadCef), which the submodule ignores (`ignore = untracked` in .gitmodules).
 abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     /** What JCEF is built from: the submodule, without what its build downloads and generates in it. */
     @get:InputFiles
@@ -318,7 +318,7 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val pythonDirectory: DirectoryProperty
 
-    /** The CMake build directory: `native/Release` has libjcef, the helpers and `jcef.jar`, `remote/Release` the out-of-process server. */
+    /** The CMake build directory: `native/Release` has libjcef, the helpers and `jcef.jar`. */
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 
@@ -343,24 +343,29 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
             logger.lifecycle("Deleted the CMake cache of another JDK: $configuredJava")
             check(cache.delete()) { "Could not delete $cache" }
         }
+        // A cache of a build that had the out-of-process server keeps vcpkg as CMake's toolchain, which would still install its packages.
+        val vcpkgToolchain = cache.takeIf { it.isFile }
+            ?.useLines { lines -> lines.any { it.startsWith("CMAKE_TOOLCHAIN_FILE:") && "vcpkg" in it } } == true
+        if (vcpkgToolchain) {
+            logger.lifecycle("Deleted the CMake cache of a build with the out-of-process server (vcpkg)")
+            check(cache.delete()) { "Could not delete $cache" }
+        }
         if (System.getProperty("os.name").startsWith("Windows")) buildOnWindows(jdk) else buildOnMac()
     }
 
     private fun buildOnMac() {
-        // What Homebrew installs, and the bison that it does not link (macOS has a bison 2.3, and vcpkg needs 2.7 or newer). The PATH that Gradle
-        // has does not always have Homebrew's directory: it is not the one of a shell when the IDE starts Gradle.
+        // What Homebrew installs. The PATH that Gradle has does not always have Homebrew's directory: it is not the one of a shell when the IDE
+        // starts Gradle.
         val path = listOf(
             antDirectory.get().dir("bin").asFile.absolutePath,
-            "/opt/homebrew/opt/bison/bin",
-            "/usr/local/opt/bison/bin",
             "/opt/homebrew/bin",
             "/usr/local/bin",
             System.getenv("PATH") ?: "/usr/bin:/bin",
         ).joinToString(":")
-        val missing = listOf("cmake", "ninja", "pkg-config", "bison").filter { tool ->
+        val missing = listOf("cmake", "ninja").filter { tool ->
             path.split(":").none { File(it, tool).canExecute() }
         }
-        check(missing.isEmpty()) { "Building JCEF needs ${missing.joinToString()}: brew install cmake ninja pkgconf bison" }
+        check(missing.isEmpty()) { "Building JCEF needs ${missing.joinToString()}: brew install cmake ninja" }
         val environment = mapOf(
             "PATH" to path,
             "JAVA_HOME" to javaHome.get().asFile.absolutePath,
@@ -370,6 +375,8 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
             "PYTHONDONTWRITEBYTECODE" to "1",
             // Keeps tar from adding the `._` files of macOS's extended attributes, as JetBrains' build script does.
             "COPYFILE_DISABLE" to "1",
+            // Only JCEF in the process, as on Windows (see BuildJcef).
+            "JCEF_BUILD_ONLY_IN_PROCESS" to "1",
         )
         val buildDirectory = outputDirectory.get().asFile
         exec.exec {
@@ -395,8 +402,7 @@ abstract class BuildJcef @Inject constructor(private val exec: ExecOperations) :
     /**
      * Builds JCEF on Windows with Visual Studio's compiler, CMake and Ninja (all three come with its C++ workload: nothing to install beside it), in
      * the environment of its `vcvarsall.bat` for the CPU of the machine, as JetBrains' `jb/tools/windows/build_native.bat` does with the Visual
-     * Studio generator. Only JCEF in the process (`JCEF_BUILD_ONLY_IN_PROCESS`): the out-of-process server, which KaSH does not use, would build
-     * Boost and Thrift with vcpkg. CMake does not run Ant on Windows (only on macOS, for its app bundle): `jcef.jar` is Ant's `jar` target, run
+     * Studio generator. Only JCEF in the process (`JCEF_BUILD_ONLY_IN_PROCESS`), as on macOS. CMake does not run Ant on Windows (only on macOS, for its app bundle): `jcef.jar` is Ant's `jar` target, run
      * here, into the same directory as on macOS.
      */
     private fun buildOnWindows(jdk: File) {

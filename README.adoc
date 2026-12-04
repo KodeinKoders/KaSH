@@ -123,18 +123,18 @@ H.264, AAC and HEVC are covered by patents in many countries: whoever distribute
 
 === macOS
 
-The build needs CMake, Ninja, pkg-config and a recent bison, which Homebrew provides:
+The build needs CMake and Ninja, which Homebrew provides:
 
 [source,bash]
 ----
-git submodule update --init --recursive
-brew install cmake ninja pkgconf bison
+git submodule update --init
+brew install cmake ninja
 ./gradlew :app:run
 ----
 
 The Xcode command line tools are enough: full Xcode is not needed.
 Gradle downloads Apache Ant and the JetBrains Runtime itself.
-The first build of JCEF downloads CEF and builds the dependencies of JCEF with vcpkg, which takes several minutes.
+The first build of JCEF downloads CEF and builds JCEF, which takes about a minute.
 
 `./gradlew :app:createDistributable` makes `KaSH.app`, in `app/build/compose/binaries/main/app`.
 The notifications of the macOS Notification Center and the launch at login only work in it.
@@ -156,7 +156,7 @@ Gradle downloads Apache Ant, Python (from python.org's NuGet packages) and the J
 
 [source,powershell]
 ----
-git submodule update --init --recursive
+git submodule update --init
 .\gradlew.bat :app:run
 ----
 
