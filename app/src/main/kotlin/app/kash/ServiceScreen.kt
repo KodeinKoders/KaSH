@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.awt.SwingPanel
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -161,11 +162,15 @@ fun ServicePage(tab: BrowserTab?, modifier: Modifier) {
     // whose view would be shown before Chromium created its browser, and stay gray. Its flow's value is read too.
     val created = tab?.created?.collectAsState()?.value == true && tab.created.value
     val holder = remember { PageHolder() }
+    // The panel's own background, where no page is shown (SwingPanel's `background` is deprecated since Compose 1.13), set again when the theme changes.
+    val background = java.awt.Color(Kash.colors.background.toArgb(), true)
     SwingPanel(
-        background = Kash.colors.background,
         factory = { holder },
         modifier = modifier,
-        update = { it.show(tab?.takeIf { created }?.component) },
+        update = {
+            it.background = background
+            it.show(tab?.takeIf { created }?.component)
+        },
     )
 }
 

@@ -95,11 +95,11 @@ dependencies {
         targetConfiguration = "jcefBundle"
     }
 
-    // Jewel has its own components: the Material ones are not wanted.
-    implementation(compose.desktop.currentOs) { exclude(group = "org.jetbrains.compose.material") }
-
+    // Compose's UI, whose desktop artifact has the native libraries of every system: the packaging keeps those of the system that it packages for.
+    // Not Material's: Jewel has its own components.
     implementation(libs.compose.foundation)
     implementation(libs.compose.runtime)
+    implementation(libs.compose.ui)
 
     // The desktop of Linux is asked through D-Bus, as KaTTY asks it: its notifications, its dock's badge, its theme and its file chooser (the
     // portals of freedesktop). The transport is the JDK's own Unix domain sockets, with no native library.

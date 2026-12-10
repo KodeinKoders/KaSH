@@ -2,10 +2,10 @@
 ant = "1.10.18"                     # https://ant.apache.org/bindownload.cgi (only the build of JCEF uses it, see jcef-native)
 buildConfig = "6.1.2"               # https://github.com/gmazzo/gradle-buildconfig-plugin/releases
 cef = "150.0.25+g326fdac+chromium-150.0.7871.290"  # https://github.com/KodeinKoders/BoCEFwPC/releases (CEF with the proprietary codecs, on the CEF branch of the jcef submodule; see jcef-native)
-composeMultiplatform = "1.12.2"     # https://github.com/JetBrains/compose-multiplatform/releases
+composeMultiplatform = "1.13.0"     # https://github.com/JetBrains/compose-multiplatform/releases
 coroutines = "1.11.0"               # https://github.com/Kotlin/kotlinx.coroutines/releases
 dbusJava = "5.2.2"                  # https://github.com/hypfvieh/dbus-java/releases (Maven: https://central.sonatype.com/artifact/com.github.hypfvieh/dbus-java-core)
-jewel = "0.42.0-263.7307.200"       # https://github.com/JetBrains/intellij-community/releases (Jewel is in the platform/jewel directory; its Maven versions are on https://central.sonatype.com/artifact/org.jetbrains.jewel/jewel-int-ui-standalone)
+jewel = "0.43.0-263.8311.190"       # https://github.com/JetBrains/intellij-community/releases (Jewel is in the platform/jewel directory; its Maven versions are on https://central.sonatype.com/artifact/org.jetbrains.jewel/jewel-int-ui-standalone)
 jsign = "7.6"                       # https://github.com/ebourg/jsign/releases
 kotlin = "2.4.21"                   # https://kotlinlang.org/docs/releases.html#release-history
 kotlinxSerialization = "1.13.0"     # https://github.com/Kotlin/kotlinx.serialization/releases
@@ -22,6 +22,7 @@ kotlin-plugin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization"
 [libraries]
 compose-foundation = { module = "org.jetbrains.compose.foundation:foundation", version.ref = "composeMultiplatform" }
 compose-runtime = { module = "org.jetbrains.compose.runtime:runtime", version.ref = "composeMultiplatform" }
+compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMultiplatform" }
 compose-ui-test-junit4 = { module = "org.jetbrains.compose.ui:ui-test-junit4", version.ref = "composeMultiplatform" }
 
 dbus-java-core = { module = "com.github.hypfvieh:dbus-java-core", version.ref = "dbusJava" }

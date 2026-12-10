@@ -21,7 +21,7 @@ import app.kash.ui.Kash
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.v2.runComposeUiTest
 import app.kash.core.KashDirectories
 import app.kash.core.PluginRegistry
 import app.kash.core.ProfileId
