@@ -7,7 +7,7 @@ coroutines = "1.11.0"               # https://github.com/Kotlin/kotlinx.coroutin
 dbusJava = "5.2.2"                  # https://github.com/hypfvieh/dbus-java/releases (Maven: https://central.sonatype.com/artifact/com.github.hypfvieh/dbus-java-core)
 jewel = "0.43.0-263.8311.190"       # https://github.com/JetBrains/intellij-community/releases (Jewel is in the platform/jewel directory; its Maven versions are on https://central.sonatype.com/artifact/org.jetbrains.jewel/jewel-int-ui-standalone)
 jsign = "7.6"                       # https://github.com/ebourg/jsign/releases
-kotlin = "2.4.21"                   # https://kotlinlang.org/docs/releases.html#release-history
+kotlin = "2.5.0"                   # https://kotlinlang.org/docs/releases.html#release-history
 kotlinxSerialization = "1.13.0"     # https://github.com/Kotlin/kotlinx.serialization/releases
 slf4j = "2.0.20"                    # https://www.slf4j.org/news.html
 
