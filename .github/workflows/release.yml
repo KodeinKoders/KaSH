@@ -40,7 +40,7 @@ jobs:
           # The version is 1.0 and the number of commits before this one: a shallow clone would only count what it fetched.
           fetch-depth: 0
       - name: Set up JDK Temurin 25
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 25
@@ -204,7 +204,7 @@ jobs:
           fetch-depth: 0
       # The JDK that runs Gradle: Temurin has none for Windows on ARM64, Zulu has (the build itself runs on the JetBrains Runtime of its toolchain).
       - name: Set up JDK Zulu 25
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: zulu
           java-version: 25
@@ -360,7 +360,7 @@ jobs:
       - name: Install the tools that build JCEF, and minisign
         run: sudo apt-get update && sudo apt-get install --yes cmake ninja-build pkg-config libx11-dev minisign
       - name: Set up JDK Temurin 25
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 25
