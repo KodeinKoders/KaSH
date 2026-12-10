@@ -63,7 +63,7 @@ abstract class JbrToolchainResolver : JavaToolchainResolver {
          * https://github.com/JetBrains/JetBrainsRuntime/releases. Bump it here, for the whole team.
          */
         val JBR_BUILDS = mapOf(
-            25 to Build(version = "25.0.5.1", build = "635.102"),
+            25 to Build(version = "25.0.5.1", build = "635.117"),
         )
     }
 }

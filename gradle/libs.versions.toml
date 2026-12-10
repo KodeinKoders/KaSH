@@ -1,5 +1,5 @@
 [versions]
-ant = "1.10.15"                     # https://ant.apache.org/bindownload.cgi (only the build of JCEF uses it, see jcef-native)
+ant = "1.10.18"                     # https://ant.apache.org/bindownload.cgi (only the build of JCEF uses it, see jcef-native)
 buildConfig = "6.1.2"               # https://github.com/gmazzo/gradle-buildconfig-plugin/releases
 cef = "150.0.25+g326fdac+chromium-150.0.7871.290"  # https://github.com/KodeinKoders/BoCEFwPC/releases (CEF with the proprietary codecs, on the CEF branch of the jcef submodule; see jcef-native)
 composeMultiplatform = "1.12.2"     # https://github.com/JetBrains/compose-multiplatform/releases
@@ -8,7 +8,7 @@ dbusJava = "5.2.2"                  # https://github.com/hypfvieh/dbus-java/rele
 jewel = "0.42.0-263.7307.200"       # https://github.com/JetBrains/intellij-community/releases (Jewel is in the platform/jewel directory; its Maven versions are on https://central.sonatype.com/artifact/org.jetbrains.jewel/jewel-int-ui-standalone)
 jsign = "7.6"                       # https://github.com/ebourg/jsign/releases
 kotlin = "2.4.21"                   # https://kotlinlang.org/docs/releases.html#release-history
-kotlinxSerialization = "1.12.0"     # https://github.com/Kotlin/kotlinx.serialization/releases
+kotlinxSerialization = "1.13.0"     # https://github.com/Kotlin/kotlinx.serialization/releases
 slf4j = "2.0.20"                    # https://www.slf4j.org/news.html
 
 [plugins]

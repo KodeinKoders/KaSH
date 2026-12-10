@@ -71,7 +71,7 @@ val downloadAnt = tasks.register<DownloadAnt>("downloadAnt") {
     group = "build"
     description = "Downloads and checks Apache Ant, which the build of JCEF runs."
     version = libs.versions.ant
-    sha512 = "d78427aff207592c024ff1552dc04f7b57065a195c42d398fcffe7a0145e8d00cd46786f5aa52e77ab0fdf81334f065eb8011eecd2b48f7228e97ff4cb20d16c"
+    sha512 = "c510d744876d8da48dabc9495b023b6ec5284a0f18b40ee50d98ce099e791ca5c73e3cd4c80d3c90d3efc03f9620be43aad0a373ed47198284f7e3373e0db2c3"
     outputDirectory = layout.buildDirectory.dir("tools/ant")
 }
 
