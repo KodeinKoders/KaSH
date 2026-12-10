@@ -1,0 +1,4 @@
+# The files that the tests check signatures of are compared byte for byte: Git for Windows (core.autocrlf) must not change their line endings
+# (a text file signed with LF failed its check once checked out with CRLF).
+app-core/src/test/resources/app/kash/core/minisign/** binary
+app/src/test/resources/app/kash/update/linux/** binary
