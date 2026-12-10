@@ -332,13 +332,13 @@ class Notifier(private val model: KashModel, private val icons: ServiceIcons? = 
     }
 
     // The icon of [service] as a PNG file: the thumbnail of its notification in the system's; null when its tile draws no image. A file of its own
-    // on macOS, which moves it into its store; on Windows, which reads it whenever it shows the notification (in its notification center too),
-    // the service's, which stays where it is (written again with each notification: the icon may have changed).
+    // on macOS, which moves it into its store; on Windows and Linux, which read it whenever they show the notification (in their notification
+    // centers too), the service's, which stays where it is (written again with each notification: the icon may have changed).
     private fun thumbnailOf(service: Service): java.nio.file.Path? {
         val picture = icons?.pictureOf(service) ?: return null
         return runCatching {
             val png = org.jetbrains.skia.Image.makeFromBitmap(picture.asSkiaBitmap()).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)?.bytes ?: return null
-            val file = if (hostSystem == HostSystem.WINDOWS) {
+            val file = if (hostSystem != HostSystem.MACOS) {
                 val directory = java.nio.file.Files.createDirectories(java.nio.file.Path.of(System.getProperty("java.io.tmpdir"), "kash-notification-icons"))
                 directory.resolve("${service.id.value}.png")
             } else {

@@ -47,8 +47,11 @@ buildConfig {
 
 val jvmToolchainVersion = findProperty("jvm.toolchain")!!.toString().toInt()
 
-// The system that builds, which is the one that the application is built and packaged for (the JCEF bundle is built for it): macOS or Windows.
+// The system that builds, which is the one that the application is built and packaged for (the JCEF bundle is built for it): macOS, Windows or
+// Linux.
 val buildsOnWindows = System.getProperty("os.name").startsWith("Windows")
+val buildsOnLinux = System.getProperty("os.name").startsWith("Linux")
+val buildsOnMac = !buildsOnWindows && !buildsOnLinux
 
 kotlin {
     // Jewel's decorated window draws the title bar of the window and needs the JetBrains Runtime for it (it is what gives the native
@@ -98,6 +101,11 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.runtime)
 
+    // The desktop of Linux is asked through D-Bus, as KaTTY asks it: its notifications, its dock's badge, its theme and its file chooser (the
+    // portals of freedesktop). The transport is the JDK's own Unix domain sockets, with no native library.
+    implementation(libs.dbus.java.core)
+    implementation(libs.dbus.java.transport.native.unixsocket)
+
     implementation(libs.jewel.decorated.window)
     implementation(libs.jewel.int.ui)
 
@@ -116,9 +124,21 @@ dependencies {
 }
 
 // The tests that do not run on Windows, and why: the updates of macOS, its bundle and the tools that check and swap it (Windows has its own,
-// WindowsInstallationTest, which runs on Windows only).
+// WindowsInstallationTest, which runs on Windows only), and those of Linux.
 val notOnWindows = mapOf(
+    // The installation of Linux: POSIX permissions, symbolic links (a privilege on Windows) and the finisher's /bin/sh.
+    "app.kash.update.LinuxInstallTest" to "the installation of Linux, its permissions, links and /bin/sh",
+    "app.kash.update.LinuxUpdateTest" to "the updates of Linux, which unpack with tar and keep permissions and links",
     "app.kash.update.BundleSwapTest" to "macOS's renamex_np, and a finisher in sh",
+    "app.kash.update.ManagedPreferencesTest" to "the managed preferences of macOS (CFPreferences)",
+    "app.kash.update.RunningBundleTest" to "the paths of a bundle of macOS",
+    "app.kash.update.UpdateVerifierTest" to "codesign, hdiutil and spctl of macOS",
+    "app.kash.update.UpdaterTest.aNewerVersionIsDownloadedAndInstalledOnQuit" to "a bundle of macOS swapped by renamex_np",
+)
+
+// The tests that do not run on Linux, and why: the updates of macOS (Linux has its own, LinuxUpdateTest and LinuxInstallTest).
+val notOnLinux = mapOf(
+    "app.kash.update.BundleSwapTest" to "macOS's renamex_np on bundles",
     "app.kash.update.ManagedPreferencesTest" to "the managed preferences of macOS (CFPreferences)",
     "app.kash.update.RunningBundleTest" to "the paths of a bundle of macOS",
     "app.kash.update.UpdateVerifierTest" to "codesign, hdiutil and spctl of macOS",
@@ -130,6 +150,9 @@ tasks.test {
     jvmArgs("--enable-native-access=ALL-UNNAMED")
     if (System.getProperty("os.name").startsWith("Windows")) {
         filter { notOnWindows.keys.forEach(::excludeTestsMatching) }
+    }
+    if (System.getProperty("os.name").startsWith("Linux")) {
+        filter { notOnLinux.keys.forEach(::excludeTestsMatching) }
     }
 }
 
@@ -188,17 +211,49 @@ val windowsIcon = tasks.register<Exec>("windowsIcon") {
     commandLine(java, "-Djava.awt.headless=true", "make-ico.java", logo.absolutePath, ico.get().asFile.absolutePath)
 }
 
-// Each system's icon only: the one of macOS is made with its own tools, which Windows does not have.
-tasks.withType<AbstractJPackageTask>().configureEach {
-    dependsOn(if (buildsOnWindows) windowsIcon else macIcon)
+// The icon of the application that is packaged on Linux (the launcher's, and the one that the installation gives the menu entry) is the logo as it
+// is, as on Windows, in one PNG of 256 pixels (KaTTY's make-png.java).
+val linuxIconFile = layout.buildDirectory.file("icons/KaSH.png")
+val linuxIcon = tasks.register<Exec>("linuxIcon") {
+    group = "build"
+    description = "Makes the Linux icon (KaSH.png, 256 pixels) of the packaged application from the logo."
+    val logo = rootProject.file("logo.png")
+    inputs.file(logo)
+    inputs.file("make-png.java")
+    outputs.file(linuxIconFile)
+    // In a Java process of its own, without a screen, as `appIcon`.
+    val java = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(jvmToolchainVersion)
+        vendor = JvmVendorSpec.JETBRAINS
+    }.get().executablePath.asFile.absolutePath
+    commandLine(java, "-Djava.awt.headless=true", "make-png.java", logo.absolutePath, "256", linuxIconFile.get().asFile.absolutePath)
 }
 
-// The bundle is a resource of the application, in `jcef/`: Compose copies the directory of the system (`macos/`, `windows/`) into the packaged
+// Each system's icon only: the one of macOS is made with its own tools, which the others do not have.
+tasks.withType<AbstractJPackageTask>().configureEach {
+    dependsOn(
+        when {
+            buildsOnWindows -> windowsIcon
+            buildsOnLinux -> linuxIcon
+            else -> macIcon
+        },
+    )
+}
+
+// The bundle is a resource of the application, in `jcef/`: Compose copies the directory of the system (`macos/`, `windows/`, `linux/`) into the packaged
 // application, and points the run task to it too (`compose.application.resources.dir`). The bundle is built for the machine's system and CPU only.
 val jcefResources = tasks.register<Sync>("jcefResources") {
     group = "build"
     description = "Puts the JCEF native bundle in the resources of the application."
-    from(jcefBundleFiles) { into(if (buildsOnWindows) "windows/jcef" else "macos/jcef") }
+    from(jcefBundleFiles) {
+        into(
+            when {
+                buildsOnWindows -> "windows/jcef"
+                buildsOnLinux -> "linux/jcef"
+                else -> "macos/jcef"
+            },
+        )
+    }
     into(layout.buildDirectory.dir("jcef-resources"))
 }
 
@@ -282,8 +337,8 @@ tasks.withType<JavaExec>().matching { it.name == "run" }.configureEach {
     inspectPort.orNull?.let { systemProperty("kash.inspect.port", it) }
     // KaSH runs from a copy of the project's own jars (below), on every system.
     snapshotClasspath(this)
-    // The bundle is macOS's: Windows names the process by its window.
-    if (buildsOnWindows) return@configureEach
+    // The bundle is macOS's: Windows names the process by its window, and Linux (X11) by the class of its windows.
+    if (!buildsOnMac) return@configureEach
     dependsOn(devBundle)
     // A launcher of the toolchain's JDK whose executable is the bundle's copy of its `java`, and whose installation is the bundle's `Contents`
     // (where `lib`, `conf` and `release` are the JDK's): Gradle checks that the task's executable is in its launcher's installation.
@@ -368,8 +423,11 @@ abstract class RestoreExecutableBits : DefaultTask() {
 val restoreExecutableBits = tasks.register<RestoreExecutableBits>("restoreExecutableBits") {
     group = "build"
     description = "Gives back their executable bit to the JCEF files of the application bundle, which jpackage drops."
-    source = jcefResources.map { layout.projectDirectory.dir(it.destinationDir.resolve("macos/jcef").absolutePath) }
-    target = layout.buildDirectory.dir("compose/binaries/main/app/KaSH.app/Contents/app/resources/jcef")
+    source = jcefResources.map { layout.projectDirectory.dir(it.destinationDir.resolve(if (buildsOnLinux) "linux/jcef" else "macos/jcef").absolutePath) }
+    // Linux's application is a folder whose resources are in `lib/app/resources` (jpackage's layout of Linux).
+    target = layout.buildDirectory.dir(
+        if (buildsOnLinux) "compose/binaries/main/app/KaSH/lib/app/resources/jcef" else "compose/binaries/main/app/KaSH.app/Contents/app/resources/jcef",
+    )
 }
 // Windows has no executable bit: its programs are told by their names (`jcef_helper.exe`).
 if (!buildsOnWindows) tasks.matching { it.name == "createDistributable" }.configureEach { finalizedBy(restoreExecutableBits) }
@@ -383,7 +441,7 @@ val macSigningIdentity = providers.gradleProperty("compose.desktop.mac.signing.i
     if (identity.startsWith("Developer ID Application: ")) identity else "Developer ID Application: $identity"
 }
 val macSigningKeychain = providers.gradleProperty("compose.desktop.mac.signing.keychain")
-val signsForMac = !buildsOnWindows && providers.gradleProperty("compose.desktop.mac.sign").orNull.toBoolean()
+val signsForMac = buildsOnMac && providers.gradleProperty("compose.desktop.mac.sign").orNull.toBoolean()
 
 // Compose signs the launcher, the runtime and the libraries of the jars with the Developer ID, but not Chromium's code in the resources: jpackage
 // signs a file of the application only when it is executable or a .dylib (and it copies the resources without their executable bit), and a bundle
@@ -795,6 +853,38 @@ val signMsi = tasks.register<SignWindowsFiles>("signMsi") {
     signer()
 }
 
+// The archive of Linux, as KaTTY's: the folder of the application that createDistributable makes, in a folder named after the version (two archives
+// unpacked side by side are two folders), with the permissions of its files, which make its launcher, the runtime's helpers and Chromium's
+// `jcef_helper` executable (restoreExecutableBits gave theirs back first). The processor is the one that builds, which JCEF and the runtime are for.
+// The archive installs itself (LinuxInstall.kt) and is what the updates of Linux download.
+val linuxArchitecture = when (val arch = System.getProperty("os.arch")) {
+    "aarch64", "arm64" -> "arm64"
+    "amd64", "x86_64" -> "x64"
+    else -> arch
+}
+tasks.register<Tar>("packageTarGz") {
+    group = "compose desktop"
+    description = "Packages the application that createDistributable makes in a tar.gz archive, for Linux."
+    // A value of the task, not of the script, which the configuration cache cannot keep.
+    val onLinux = buildsOnLinux
+    onlyIf("jpackage only makes the application of the system it runs on") { onLinux }
+    dependsOn("createDistributable", restoreExecutableBits)
+    // Gradle writes every file of an archive as 0644 by default: the launcher and the helpers would not run. What is executable in the folder is
+    // 0755 in the archive, the rest 0644, whatever the umask of the machine that builds.
+    eachFile {
+        val executable = file.canExecute()
+        permissions { unix(if (executable) "0755" else "0644") }
+    }
+    dirPermissions { unix("0755") }
+    from(layout.buildDirectory.dir("compose/binaries/main/app/KaSH")) { into("KaSH-${project.version}") }
+    archiveFileName = "KaSH-${project.version}-linux-$linuxArchitecture.tar.gz"
+    destinationDirectory = layout.buildDirectory.dir("compose/binaries/main/tar")
+    compression = Compression.GZIP
+    // The archive of a build is the same bytes whatever the times of its files, in an order that does not depend on the file system.
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+
 // What JCEF needs of the JDK, given to every JVM that runs the application.
 val jcefJvmArgs = listOf(
     // JCEF puts Chromium's native view in the AWT window through the internals of AWT (AWTAccessor, and on macOS its platform window).
@@ -802,7 +892,7 @@ val jcefJvmArgs = listOf(
     "--add-opens", "java.desktop/sun.awt=ALL-UNNAMED",
     // JCEF loads its native library with System.load, which is restricted: the JVM warns without this flag.
     "--enable-native-access=ALL-UNNAMED",
-) + if (buildsOnWindows) emptyList() else listOf(
+) + if (!buildsOnMac) emptyList() else listOf(
     // The packages of AWT's macOS platform window, which only macOS's JDK has (the JVM warns about the others).
     "--add-exports", "java.desktop/sun.lwawt=ALL-UNNAMED",
     "--add-exports", "java.desktop/sun.lwawt.macosx=ALL-UNNAMED",
@@ -830,15 +920,19 @@ compose {
         // The name of the process in the Dock and the application switcher (⌘Tab), which is `java` otherwise when it is run by Gradle; the
         // packaged application has its bundle's name. The menu bar's name is set in `main` (AppName.kt). A macOS option, which the JVM of
         // another system refuses.
-        if (!buildsOnWindows) jvmArgs += "-Xdock:name=KaSH"
+        if (buildsOnMac) jvmArgs += "-Xdock:name=KaSH"
 
         nativeDistributions {
             appResourcesRootDir.set(layout.buildDirectory.dir("jcef-resources"))
             // What jlink keeps of the JDK beyond Compose's own (`./gradlew :app:suggestRuntimeModules`): java.net.http fetches the sites' icons,
             // java.management gives Hangs.kt the threads' stacks (without it, the packaged application wrote no report of a hang).
             modules("java.instrument", "java.management", "java.net.http", "jdk.unsupported")
+            // D-Bus on Linux (dbus-java): the user's id for the bus's EXTERNAL authentication is jdk.security.auth's `UnixSystem`, and the
+            // credentials of the Unix domain socket are jdk.net's (KaTTY found them with jdeps). Without them the application could not talk to
+            // the desktop.
+            modules("jdk.security.auth", "jdk.net")
             // A disk image on macOS and an installer on Windows: each is made on its own system (`packageDistributionForCurrentOS`), for the
-            // processor that builds, which is the one the JCEF bundle is built for.
+            // processor that builds, which is the one the JCEF bundle is built for. Linux's archive is `packageTarGz`, of `createDistributable`.
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi)
             packageName = "KaSH"
             packageVersion = project.version.toString()
@@ -856,6 +950,11 @@ compose {
                 // What tells Windows that an installer of a later version is the same application, which it replaces: never change it.
                 upgradeUuid = "8f0b6c2e-5d1a-4e7b-9c3f-2a6d4b8e1f05"
                 iconFile.set(layout.buildDirectory.file("icons/KaSH.ico"))
+            }
+
+            linux {
+                // jpackage puts it in the application's folder (`lib/KaSH.png`), where the installation takes it for the menu entry.
+                iconFile.set(linuxIconFile)
             }
 
             macOS {

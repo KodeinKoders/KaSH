@@ -5,13 +5,14 @@ import java.awt.Window
 import java.nio.file.Path
 
 /** The systems that KaSH runs on. */
-enum class HostSystem { MACOS, WINDOWS, OTHER }
+enum class HostSystem { MACOS, WINDOWS, LINUX, OTHER }
 
 /** The system that KaSH runs on, from `os.name`. */
 val hostSystem: HostSystem = System.getProperty("os.name").let { name ->
     when {
         name.startsWith("Mac") -> HostSystem.MACOS
         name.startsWith("Windows") -> HostSystem.WINDOWS
+        name.startsWith("Linux") -> HostSystem.LINUX
         else -> HostSystem.OTHER
     }
 }
@@ -50,7 +51,10 @@ enum class LoginItemStatus {
     NOT_REGISTERED,
     ENABLED,
 
-    /** Registered, but the user has to allow it (macOS's System Settings › General › Login Items; Windows' Task Manager › Startup apps). */
+    /**
+     * Registered, but the user has to allow it (macOS's System Settings › General › Login Items; Windows' Task Manager › Startup apps; on Linux,
+     * the desktop's startup applications turned it off).
+     */
     REQUIRES_APPROVAL,
 
     /** Registered, but for another copy of KaSH, or macOS cannot find it. */
@@ -61,7 +65,7 @@ enum class LoginItemStatus {
 }
 
 /**
- * The notifications of the system: macOS's Notification Center, Windows' toasts and notification center. One notification per message
+ * The notifications of the system: macOS's Notification Center, Windows' toasts and notification center, the desktop's on Linux. One notification per message
  * ([post]'s identifier), stacked by its group (a contact's, the thread), which a click gives back.
  */
 interface SystemNotifications {
@@ -110,7 +114,7 @@ interface LoginItem {
 
 /**
  * What KaSH asks of the system it runs on, which Java does not have: one implementation per system, chosen once ([desktopIntegration]), in
- * `platform/macos`, `platform/windows`, and one that knows nothing for the others.
+ * `platform/macos`, `platform/windows`, `platform/linux`, and one that knows nothing for the others.
  */
 interface DesktopIntegration {
     /** Prepares the process for what the system does to it, at the start of `main`: before Chromium starts. */
@@ -151,6 +155,15 @@ interface DesktopIntegration {
     fun showBadge(window: Window?, badge: String?)
 
     /**
+     * Whether the system is dark, now and whenever it changes, when the system says it; null when Skiko's reading of it ([currentSystemTheme],
+     * polled) is the one to follow (macOS, Windows). Skiko reads nothing on Linux.
+     */
+    fun systemDark(): kotlinx.coroutines.flow.Flow<Boolean>? = null
+
+    /** Where the desktop puts the buttons of the windows (Linux's title bars draw them: [app.kash.ui.KashTitleBar]); may start a program. */
+    fun windowButtonLayout(): app.kash.ui.WindowButtonLayout = app.kash.ui.WindowButtonLayout.DEFAULT
+
+    /**
      * The path of a zip ([folder] false) or of a folder that the user chooses in the system's own dialog titled [title], over [window], or null.
      * Waits for the user: on Swing's thread, as AWT's dialogs.
      */
@@ -180,6 +193,7 @@ val desktopIntegration: DesktopIntegration by lazy {
     when (hostSystem) {
         HostSystem.MACOS -> app.kash.platform.macos.MacosDesktopIntegration
         HostSystem.WINDOWS -> app.kash.platform.windows.WindowsDesktopIntegration
+        HostSystem.LINUX -> app.kash.platform.linux.LinuxDesktopIntegration
         HostSystem.OTHER -> UnknownDesktopIntegration
     }
 }

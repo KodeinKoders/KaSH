@@ -66,7 +66,7 @@ import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.window.DecoratedWindow
-import org.jetbrains.jewel.window.TitleBar
+import app.kash.ui.KashTitleBar
 import java.awt.FileDialog
 import java.awt.Frame
 import java.net.URI
@@ -85,7 +85,7 @@ fun AddServiceWindow(editing: Service?, icons: ServiceIcons, onClose: () -> Unit
     DecoratedWindow(onCloseRequest = onClose, state = rememberWindowState(size = DpSize(720.dp, 900.dp)), title = title, icon = remember { AppIcon.painter() }) {
         // The size of the text that Settings › Appearance gives, inside the window (UiScaled).
         UiScaled {
-            TitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
+            KashTitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
             AddServiceContent(editing, icons, onClose, onDone)
         }
     }

@@ -2,13 +2,15 @@ name: release
 
 # A disk image signed with the Developer ID of Kodein and notarized, with the application in it notarized too (`./gradlew :app:notarize`, which
 # signs Chromium's helpers and framework with `signJcef`), and an installer of Windows for each processor signed with KODEIN's certificate of
-# Azure Artifact Signing (`./gradlew :app:signMsi`). As KaTTY's release.
+# Azure Artifact Signing (`./gradlew :app:signMsi`), and an archive of Linux for each processor signed with minisign. As KaTTY's release.
 # A tag v* publishes them as a GitHub release (the tag must be v and the version of the build); a run started by hand only keeps them as artifacts
 # of the run.
 # Each system builds its own (jpackage only packages for the system and the processor that run it, and JCEF is built for them), and the last job
 # publishes them together, so that a release has every one of them or does not happen.
 # The secrets are the organization's: the certificate of the Developer ID as a base64 .p12 and its password, and an App Store Connect API key
 # (the content of its .p8 file, its key ID and its issuer ID), which belongs to the team and not to a person.
+# The secret key of minisign is the organization's too (LINUX_MINISIGN_KEY, KaTTY's): its public key is pinned in KaSH (Minisign.kt). The repository
+# has to be given access to it.
 on:
   push:
     tags:
@@ -335,9 +337,99 @@ jobs:
           path: app/build/release/*
           if-no-files-found: error
 
+  # Linux, on both processors that KaSH is built for: each machine builds JCEF and the runtime for its own processor (Ubuntu 24.04's compiler, whose
+  # glibc is the oldest that KaSH runs on), and signs its archive with minisign.
+  linux:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          # JCEF is built from the jcef submodule (not its own vcpkg submodule: only JCEF in the process is built).
+          submodules: true
+          # The version is 1.0 and the number of commits before this one: a shallow clone would only count what it fetched.
+          fetch-depth: 0
+      - name: Install the tools that build JCEF, and minisign
+        run: sudo apt-get update && sudo apt-get install --yes cmake ninja-build pkg-config libx11-dev minisign
+      - name: Set up JDK Temurin 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+      # As on macOS: a JetBrains Runtime with JCEF that the cache gave back would satisfy the toolchain, and buildJcef refuses it.
+      - name: Remove the JetBrains Runtimes with JCEF
+        run: |
+          if [[ -d ~/.gradle/jdks ]]; then
+            find ~/.gradle/jdks -mindepth 2 -maxdepth 2 -type d -name '*_jcef*' | while read -r jdk; do
+              echo "Deleting $(dirname "$jdk")"
+              rm -rf "$(dirname "$jdk")"
+            done
+          fi
+        shell: bash
+      - name: Build the archive
+        run: ./gradlew --stacktrace :app:packageTarGz
+        shell: bash
+      # Its launcher, the JVM and JCEF must be for the processor it is named after, its launcher and helpers executable, and no library may ask for
+      # a glibc newer than Ubuntu 24.04's.
+      - name: Check the archive
+        run: scripts/check-linux-archive.sh app/build/compose/binaries/main/tar/*-linux-${{ matrix.arch }}.tar.gz ${{ matrix.arch }}
+        shell: bash
+      # What KaSH checks before it updates itself from the archive: Ed25519 over its BLAKE2b-512 (minisign's default for an Ed25519 key), with the
+      # name of the archive as the trusted comment, which KaSH compares with the name it expects (KaTTY's archives, signed by the same key, are
+      # named otherwise). The key is the organization's secret, made by `minisign -G -E -W` (no password: minisign documents no other way to sign
+      # without a terminal), written to a file of the run only while it signs.
+      - name: Sign the archive
+        env:
+          LINUX_MINISIGN_KEY: ${{ secrets.LINUX_MINISIGN_KEY }}
+        run: |
+          if [[ -z "$LINUX_MINISIGN_KEY" ]]; then
+            echo "::error::No LINUX_MINISIGN_KEY: the repository has not been given access to the organization's secret"
+            exit 1
+          fi
+          archive="$(ls app/build/compose/binaries/main/tar/*-linux-${{ matrix.arch }}.tar.gz)"
+          name="$(basename "$archive")"
+          key="$RUNNER_TEMP/minisign.key"
+          trap 'rm -f "$key"' EXIT
+          (umask 077; printf '%s\n' "$LINUX_MINISIGN_KEY" > "$key")
+          minisign -S -s "$key" -m "$archive" -t "$name" < /dev/null
+          rm -f "$key"
+          # With the public key that KaSH pins: a secret key that is not its pair is seen here, not by the copies that would refuse the update.
+          public="$(sed -n 's/^public const val KASH_LINUX_SIGNING_KEY: String = "\(.*\)"$/\1/p' app-core/src/main/kotlin/app/kash/core/Minisign.kt)"
+          if [[ -z "$public" ]]; then
+            echo "::error::The public key of KaSH was not found in Minisign.kt"
+            exit 1
+          fi
+          minisign -V -P "$public" -m "$archive"
+          # KaSH only takes the format that hashes the file first (ED); a minisign that signed in the legacy one (Ed) would pass the check above
+          # and be refused by every copy.
+          if [[ "$(sed -n 2p "$archive.minisig" | base64 -d | head -c 2)" != "ED" ]]; then
+            echo "::error::The signature is not in the format that KaSH reads (Ed25519 over the BLAKE2b-512 of the file)"
+            exit 1
+          fi
+          mkdir -p app/build/release
+          cp "$archive" "$archive.minisig" app/build/release/
+          ls -l app/build/release
+        shell: bash
+      - name: Upload the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: KaSH-linux-${{ matrix.arch }}
+          path: app/build/release/*
+          if-no-files-found: error
+
   # Once every system has built its own: the files of one version, published together when the run is for a tag.
   publish:
-    needs: [ macos, windows ]
+    needs: [ macos, windows, linux ]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -355,6 +447,9 @@ jobs:
           ls -l
           version="$(jq -r .version latest.json)"
           expected=("KaSH-$version.dmg" "KaSH-$version-x64.msi" "KaSH-$version-arm64.msi" latest.json)
+          for arch in x64 arm64; do
+            expected+=("KaSH-$version-linux-$arch.tar.gz" "KaSH-$version-linux-$arch.tar.gz.minisig")
+          done
           for file in "${expected[@]}"; do
             if [[ ! -f "$file" ]]; then
               echo "::error::$file is missing: the systems did not build the same version"
@@ -367,9 +462,9 @@ jobs:
             exit 1
           fi
         shell: bash
-      # The installers of Windows in the manifest, by processor, beside the disk image: where each is, its size and its SHA-256. KaSH on Windows
-      # only installs one that it checks itself, whatever this says.
-      - name: Add the installers to the manifest of the updates
+      # The installers of Windows and the archives of Linux in the manifest, by processor, beside the disk image: where each is, its size and its
+      # SHA-256, and the signature of an archive. KaSH only installs what it checks itself, whatever this says.
+      - name: Add the installers and the archives to the manifest of the updates
         run: |
           cd release
           version="$(jq -r .version latest.json)"
@@ -378,8 +473,14 @@ jobs:
             jq -n --arg msi "$download/$1" --argjson size "$(wc -c < "$1" | tr -d ' ')" --arg sha256 "$(sha256sum "$1" | cut -d ' ' -f 1)" \
               '{msi: $msi, size: $size, sha256: $sha256}'
           }
+          # An archive of Linux with the text of its signature, which KaSH checks with the key it pins, whatever the manifest says.
+          archive() {
+            jq -n --arg tarball "$download/$1" --argjson size "$(wc -c < "$1" | tr -d ' ')" --arg sha256 "$(sha256sum "$1" | cut -d ' ' -f 1)" \
+              --rawfile minisig "$1.minisig" '{tarball: $tarball, size: $size, sha256: $sha256, minisig: $minisig}'
+          }
           jq --argjson x64 "$(installer "KaSH-$version-x64.msi")" --argjson arm64 "$(installer "KaSH-$version-arm64.msi")" \
-            '. + {windows: {x64: $x64, arm64: $arm64}}' latest.json > "$RUNNER_TEMP/latest.json"
+            --argjson linuxX64 "$(archive "KaSH-$version-linux-x64.tar.gz")" --argjson linuxArm64 "$(archive "KaSH-$version-linux-arm64.tar.gz")" \
+            '. + {windows: {x64: $x64, arm64: $arm64}, linux: {x64: $linuxX64, arm64: $linuxArm64}}' latest.json > "$RUNNER_TEMP/latest.json"
           mv "$RUNNER_TEMP/latest.json" latest.json
           cat latest.json
         shell: bash

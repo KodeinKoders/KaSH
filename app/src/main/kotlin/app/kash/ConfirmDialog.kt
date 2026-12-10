@@ -64,7 +64,7 @@ internal val MESSAGE_DIALOG_SIZE = DpSize(440.dp, 200.dp)
 
 // A dialog of its own (not drawn over the page): its title, its text, and its buttons at the bottom right.
 @Composable
-private fun MessageDialog(title: String, body: String, onDismiss: () -> Unit, buttons: @Composable () -> Unit) {
+internal fun MessageDialog(title: String, body: String, onDismiss: () -> Unit, buttons: @Composable () -> Unit) {
     val scale = LocalUiScale.current
     val size = DpSize(MESSAGE_DIALOG_SIZE.width * scale, MESSAGE_DIALOG_SIZE.height * scale)
     DialogWindow(onCloseRequest = onDismiss, state = rememberDialogState(size = size), title = title, resizable = false) {

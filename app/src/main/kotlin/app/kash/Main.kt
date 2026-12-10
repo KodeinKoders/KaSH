@@ -6,6 +6,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.window.ApplicationScope
@@ -29,14 +31,20 @@ import app.kash.platform.HostSystem
 import app.kash.platform.desktopIntegration
 import app.kash.platform.hostSystem
 import app.kash.ui.KashTheme
+import app.kash.ui.WindowButtons
 import app.kash.ui.LocalUiScale
 import app.kash.ui.UiScaled
 import app.kash.core.UiScales
 import app.kash.ui.LocalAwtWindow
 import app.kash.ui.LocalStrings
 import app.kash.ui.rememberSystemDark
+import app.kash.ui.readSystemDarkAtStart
+import app.kash.ui.systemDarkAtStart
 import app.kash.ui.stringsOf
 import app.kash.update.UpdateControls
+import app.kash.update.LinuxInstaller
+import app.kash.update.asksToInstallAtLaunch
+import app.kash.platform.linux.LinuxDesktopIntegration
 import app.kash.update.UpdateHttp
 import app.kash.update.Updater
 import kotlinx.coroutines.Dispatchers
@@ -44,8 +52,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.seconds
 import org.jetbrains.jewel.window.DecoratedWindow
-import org.jetbrains.skiko.SystemTheme
-import org.jetbrains.skiko.currentSystemTheme
 import org.slf4j.LoggerFactory
 import java.awt.Desktop
 import java.awt.desktop.QuitResponse
@@ -82,9 +88,9 @@ fun main() {
     // logged-in ones, and overwrite the first one's state.
     if (!lockSupport(directories)) {
         logger.error("KaSH already runs with {}", directories.support)
-        // On Windows, launching KaSH again (its Start menu entry, its shortcut) brings the one that runs to the front, as macOS does with an
-        // application that runs (SingleInstance); the message is for when it does not answer.
-        if (hostSystem == HostSystem.WINDOWS && SingleInstance.activateRunning(directories)) exitProcess(0)
+        // On Windows and Linux, launching KaSH again (its Start menu entry, its shortcut, its menu entry) brings the one that runs to the front, as
+        // macOS does with an application that runs (SingleInstance); the message is for when it does not answer.
+        if (hostSystem != HostSystem.MACOS && SingleInstance.activateRunning(directories)) exitProcess(0)
         JOptionPane.showMessageDialog(null, stringsOf(file.load().settings.language).alreadyRunning, "KaSH", JOptionPane.WARNING_MESSAGE)
         exitProcess(1)
     }
@@ -116,6 +122,8 @@ fun main() {
     val geometry = windowFile.load().sanitized(screens())
     // The pages that are not shown yet are laid out at the window's size, so that their plugins have something to read.
     engine.setHiddenPageSize(geometry.width.toInt(), geometry.height.toInt())
+    // Whether the system is dark, read here rather than on Swing's thread: on Linux it is a question to the desktop, over D-Bus.
+    if (state.settings.theme == ThemeMode.SYSTEM) readSystemDarkAtStart()
     application {
         val model = remember {
             KashModel(state, file, directories, engine, builtInPlugins, installer, installedPlugins, scriptsFor, initialColorScheme(state.settings.theme))
@@ -156,7 +164,7 @@ private fun initialColorScheme(theme: ThemeMode): ColorScheme {
     val dark = when (theme) {
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
-        ThemeMode.SYSTEM -> currentSystemTheme == SystemTheme.DARK
+        ThemeMode.SYSTEM -> systemDarkAtStart()
     }
     return if (dark) ColorScheme.DARK else ColorScheme.LIGHT
 }
@@ -207,6 +215,16 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
     DisposableEffect(Unit) { onDispose { updater.stop() } }
     // Once, whichever asks first: the window's close button, or the system's Quit (⌘Q, the Dock, logging out).
     val quitting = remember { booleanArrayOf(false) }
+    // The quit below, for what is made before it.
+    val quitLater = remember { arrayOfNulls<(Boolean) -> Unit>(1) }
+    // On Linux, the copy that runs installs itself (or is uninstalled), then quits so that what was asked is finished once it exited, as KaTTY's.
+    val installer = remember {
+        if (hostSystem == HostSystem.LINUX) {
+            LinuxInstaller.current(directories, scope, LinuxDesktopIntegration.autostartEntry()) { quitLater[0]?.invoke(false) }
+        } else {
+            null
+        }
+    }
     // The system's Quit, answered once KaSH stopped: yes, so that a logout, a restart or a shutdown goes on.
     val quitResponse = remember { arrayOfNulls<QuitResponse>(1) }
     // [relaunch]: "Restart to update", which installs the version that is ready and opens it.
@@ -232,8 +250,15 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                 runCatching { model.close() }.onFailure { logger.error("The model could not be closed", it) }
                 // Once everything is saved and Chromium stopped (no helper of it runs from the application any more): the version that is ready
                 // takes the place of this one, which goes on until it exits.
-                runCatching { if (updater.installsAtExit(relaunch)) updater.installAtExit(relaunch) }
-                    .onFailure { logger.error("The new version could not be installed", it) }
+                val installUpdate = {
+                    runCatching { if (updater.installsAtExit(relaunch)) updater.installAtExit(relaunch) }
+                        .onFailure { logger.error("The new version could not be installed", it) }
+                    Unit
+                }
+                // On Linux, what the user asked of the installation comes instead (the copy that was installed opens, or the one that is
+                // uninstalled is removed, once this one exited): never an update too, which would exchange the folders first.
+                runCatching { if (installer != null) installer.finishAtExit(otherwise = installUpdate) else installUpdate() }
+                    .onFailure { logger.error("The installation could not be finished", it) }
                 logger.info("Closing the windows")
                 exitApplication()
                 // macOS waits for this answer (NSTerminateLater): a logout, a restart or a shutdown goes on now.
@@ -241,6 +266,7 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
             }
         }
     }
+    quitLater[0] = quit
     DisposableEffect(Unit) {
         // The system's Quit would end the process without stopping Chromium, which can lose the last writes of the profiles: it quits as the
         // close button does, and answers the system once it is done (cancelled at once, it was a refusal: macOS stopped the logout, the restart
@@ -253,8 +279,8 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                 quit(false)
             }
         }
-        // Windows has no Quit to answer: when the user logs out or the system shuts down, it ends the process once its windows were told
-        // (WM_ENDSESSION), and the JVM runs its shutdown hooks. What KaSH keeps is written there, unless it is quitting already; Chromium writes
+        // Windows and Linux have no Quit to answer: when the user logs out or the system shuts down, Windows ends the process once its windows
+        // were told (WM_ENDSESSION), and Linux sends it SIGTERM (systemd, GNOME's logout), and the JVM runs its shutdown hooks. What KaSH keeps is written there, unless it is quitting already; Chromium writes
         // its cookies itself every 30 s, and is not stopped (it is being stopped by the system too).
         val endSession = Thread({
             if (!quitting[0]) {
@@ -263,8 +289,8 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                 runCatching { flushWindow() }.onFailure { logger.error("The window could not be saved", it) }
             }
         }, "KaSH-end-session")
-        if (hostSystem == HostSystem.WINDOWS) Runtime.getRuntime().addShutdownHook(endSession)
-        onDispose { if (hostSystem == HostSystem.WINDOWS) runCatching { Runtime.getRuntime().removeShutdownHook(endSession) } }
+        if (hostSystem != HostSystem.MACOS) Runtime.getRuntime().addShutdownHook(endSession)
+        onDispose { if (hostSystem != HostSystem.MACOS) runCatching { Runtime.getRuntime().removeShutdownHook(endSession) } }
     }
     // What the windows show of the updates; "Restart to update" quits as the system's Quit does, and opens the new version.
     val updates = remember {
@@ -299,10 +325,23 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
     // The pages of the services see KaSH's theme as the system's.
     LaunchedEffect(dark) { model.colorScheme = if (dark) ColorScheme.DARK else ColorScheme.LIGHT }
 
+    // On Linux, the questions that install or uninstall the copy that runs: a copy that is not installed asks at its start, unless the installed one
+    // is as recent (KaTTY's choice).
+    var installQuestion by remember { mutableStateOf(false) }
+    var uninstallQuestion by remember { mutableStateOf(false) }
+    LaunchedEffect(installer) { if (installer != null && asksToInstallAtLaunch(installer.status.value.place)) installQuestion = true }
+    val install = remember(installer) {
+        installer?.let { InstallUi(it.controls, askInstall = { installQuestion = true }, askUninstall = { uninstallQuestion = true }) } ?: InstallUi.NONE
+    }
+
     // The badge of the Dock's icon (the taskbar's button on Windows): the total of the tabs' badges, a dot, or nothing.
     val dockBadge = Inbox.dockBadge(Inbox.badges(model.state.services, model.unread, settings), settings)
 
-    CompositionLocalProvider(LocalStrings provides stringsOf(settings.language), LocalUiScale provides UiScales.nearest(settings.uiScale) / 100f) {
+    CompositionLocalProvider(
+        LocalStrings provides stringsOf(settings.language),
+        LocalUiScale provides UiScales.nearest(settings.uiScale) / 100f,
+        LocalInstall provides install,
+    ) {
         KashTheme(dark) {
             DecoratedWindow(
                 onCloseRequest = { quit(false) },
@@ -325,8 +364,8 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                             // which do not activate it (ToastWindow), has to.
                             desktopIntegration.bringToFront(window)
                         }
-                        // Launching KaSH again on Windows brings this one to the front (SingleInstance).
-                        val activations = if (hostSystem == HostSystem.WINDOWS) SingleInstance.listen(supportDirectory) { model.activateWindow() } else null
+                        // Launching KaSH again on Windows and Linux brings this one to the front (SingleInstance).
+                        val activations = if (hostSystem != HostSystem.MACOS) SingleInstance.listen(supportDirectory) { model.activateWindow() } else null
                         onDispose {
                             model.activateWindow = {}
                             activations?.close()
@@ -339,6 +378,9 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                         onDispose { }
                     }
                     LaunchedEffect(window, dockBadge) { desktopIntegration.showBadge(window, dockBadge) }
+                    // On Linux, where the desktop puts the buttons of the windows, read again when the window is focused: a setting that changed.
+                    val focused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
+                    LaunchedEffect(focused) { if (focused && hostSystem == HostSystem.LINUX) withContext(Dispatchers.IO) { WindowButtons.refresh() } }
                     CompositionLocalProvider(LocalAwtWindow provides window) {
                         MainWindowContent(model, icons, systemDark, updates)
                     }
@@ -394,6 +436,8 @@ private fun ApplicationScope.Kash(engine: BrowserEngine, model: KashModel, icons
                 )
             }
             model.pluginUpdateFailure?.let { failure -> PluginUpdateFailureDialog(failure, onDismiss = { model.pluginUpdateFailure = null }) }
+            if (installQuestion) InstallDialog(install.controls, onDismiss = { installQuestion = false })
+            if (uninstallQuestion) UninstallDialog(install.controls, onDismiss = { uninstallQuestion = false })
         }
     }
 }

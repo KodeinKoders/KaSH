@@ -46,7 +46,7 @@ import app.kash.ui.Strings
 import app.kash.ui.strings
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.window.DecoratedWindow
-import org.jetbrains.jewel.window.TitleBar
+import app.kash.ui.KashTitleBar
 import org.slf4j.LoggerFactory
 import java.awt.Desktop
 import java.awt.EventQueue
@@ -143,7 +143,7 @@ internal fun AboutWindow(chromiumVersion: String?, updates: UpdateControls, onCl
     ) {
         // The size of the text that Settings › Appearance gives, inside the window (UiScaled).
         UiScaled {
-            TitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
+            KashTitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
             AboutContent(chromiumVersion, updates = updates)
         }
     }

@@ -424,12 +424,26 @@ public class BrowserEngine private constructor(
                 require(Files.isDirectory(framework)) { "No CEF framework in $framework" }
                 config.appArgs.map { if (it.startsWith(FRAMEWORK_SWITCH)) "$FRAMEWORK_SWITCH$framework" else it }.toTypedArray()
             } else {
-                // Windows: libcef.dll, its resources and `jcef_helper.exe` (JCefAppConfig's `browser_subprocess_path`) are at the bundle's root.
-                require(Files.isRegularFile(bundle.resolve("libcef.dll")) || !System.getProperty("os.name").startsWith("Windows")) { "No libcef.dll in $bundle" }
+                // Windows and Linux: libcef (`libcef.dll`, `libcef.so`), its resources and `jcef_helper` (JCefAppConfig's `browser_subprocess_path`)
+                // are at the bundle's root.
+                val windows = System.getProperty("os.name").startsWith("Windows")
+                val library = if (windows) "libcef.dll" else "libcef.so"
+                require(Files.isRegularFile(bundle.resolve(library))) { "No $library in $bundle" }
                 // Chromium's own notifications off, as JCefAppConfig has them on macOS: the pages get notification-shim.js's, which KaSH
                 // shows; Chromium's would be toasts of its own, beside KaSH's.
-                config.appArgs + "--disable-notifications"
+                // On Linux, Chromium on X11 whatever the session: JCEF's pages are X11 windows inside AWT's, which is X11 too (XWayland in a
+                // Wayland session); left to choose, Chromium may take Wayland when the session is one. And at AWT's scale, as JetBrains'
+                // configuration gives it to the JCEF of its runtime (not to the one of a bundle, KaSH's): at sun.java2d.uiScale=2, KaSH's
+                // windows were at 200 % and the pages at 100 %.
+                val linux = if (windows) emptyList() else {
+                    listOf("--ozone-platform=x11", "--force-device-scale-factor=${JCefAppConfig.getDeviceScaleFactor(null)}")
+                }
+                config.appArgs + "--disable-notifications" + linux
             }
+            // libjcef.so needs libjawt.so (NEEDED), which the dynamic linker does not find in the runtime's `lib` (not on its path): loaded first,
+            // it is found by its name. Without it, loading libjcef failed, which JCEF keeps to itself, and Chromium never started ("did not start
+            // in 30s"). JCEF loads it itself on Windows only.
+            if (System.getProperty("os.name").startsWith("Linux")) System.loadLibrary("jawt")
             CefApp.setIsRemoteEnabled(false)
             SystemBootstrap.setLoader(config.loader)
             CefApp.startup(args)

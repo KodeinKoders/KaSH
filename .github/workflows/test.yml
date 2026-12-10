@@ -170,3 +170,78 @@ jobs:
             **/build/test-results/
             **/hs_err_pid*.log
           retention-days: 7
+
+  # Linux, on both processors that KaSH is built for: each machine builds JCEF and the archive for its own, with its own compiler, which decides
+  # the glibc that KaSH asks for (Ubuntu 24.04's, pinned rather than `ubuntu-latest`: a newer runner would raise it). The tests draw in windows:
+  # they run on a virtual display, since AWT without one is headless.
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+        with:
+          # JCEF is built from the jcef submodule (not its own vcpkg submodule: only JCEF in the process is built).
+          submodules: true
+          # The whole history: the patch number of the version counts the commits.
+          fetch-depth: 0
+      # What JCEF's build needs (CMake, Ninja, the headers of X11 that libjcef includes), the virtual display, and libEGL, which Skiko loads on
+      # Linux (the image of the ARM64 runner does not have it).
+      - name: Install the tools that build JCEF, the virtual display and libEGL
+        run: sudo apt-get update && sudo apt-get install --yes cmake ninja-build pkg-config libx11-dev xvfb libegl1
+      - name: Set up JDK Temurin 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+      # As on macOS: a JetBrains Runtime with JCEF that the cache gave back would satisfy the toolchain, and buildJcef refuses it.
+      - name: Remove the JetBrains Runtimes with JCEF
+        run: |
+          if [[ -d ~/.gradle/jdks ]]; then
+            find ~/.gradle/jdks -mindepth 2 -maxdepth 2 -type d -name '*_jcef*' | while read -r jdk; do
+              echo "Deleting $(dirname "$jdk")"
+              rm -rf "$(dirname "$jdk")"
+            done
+          fi
+        shell: bash
+      - name: Build
+        run: xvfb-run --auto-servernum ./gradlew --stacktrace --scan build :app:packageTarGz
+        shell: bash
+      # What the build wrote in the checkout that git does not ignore: it makes the tree dirty, and the version one more than the commit's, which
+      # AboutWindowTest refuses.
+      - name: Show what the build wrote in the checkout
+        if: failure()
+        run: git status --porcelain --ignore-submodules=dirty --untracked-files=all
+        shell: bash
+      # The processor of what it holds, the permissions of its launcher and helpers and the glibc its libraries ask for, as the release checks them.
+      - name: Check the archive
+        run: scripts/check-linux-archive.sh app/build/compose/binaries/main/tar/*-linux-${{ matrix.arch }}.tar.gz ${{ matrix.arch }}
+        shell: bash
+      # Kept even when a test failed, as long as it was made: it can be tried by hand.
+      - name: Keep the archive
+        if: success() || failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: KaSH-${{ matrix.runner }}
+          path: app/build/compose/binaries/main/tar/*.tar.gz
+          if-no-files-found: warn
+      - name: Keep the test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports-${{ matrix.runner }}
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+            **/hs_err_pid*.log
+          retention-days: 7

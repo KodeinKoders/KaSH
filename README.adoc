@@ -58,22 +58,24 @@ Do Not Disturb turns on at the hours of its ranges (each with its days, and whic
 ⌘1 to ⌘9 show the services of the rail, ⌘0 the Unread tab, ⇧⌘K the search.
 In the service shown, ⌘R reloads its page, ⌘[ and ⌘] go back and forward, ⌥⌘I opens the developer tools; the menus of a service show these shortcuts.
 Each service's page has its own zoom (⌘+ and ⌘−, or its "…" menu, which also brings it back to the default), and Settings › Appearance sets the pages' default zoom and the size of KaSH's own text, in percent.
-On Windows, the shortcuts are Ctrl's, as Chrome's there: Ctrl+1 to Ctrl+9, Ctrl+0, Ctrl+Shift+K, Ctrl+R or F5, Alt+← and Alt+→, Ctrl+Shift+I or F12, Ctrl++ and Ctrl+−.
-KaSH's own notifications go away after a few seconds, or stay until they are closed (Settings › Notifications); how long the system's stay is its own setting (macOS's banners or alerts, which Settings shows and opens; Windows' notification settings, which Settings opens).
+On Windows and Linux, the shortcuts are Ctrl's, as Chrome's there: Ctrl+1 to Ctrl+9, Ctrl+0, Ctrl+Shift+K, Ctrl+R or F5, Alt+← and Alt+→, Ctrl+Shift+I or F12, Ctrl++ and Ctrl+−.
+KaSH's own notifications go away after a few seconds, or stay until they are closed (Settings › Notifications); how long the system's stay is its own setting (macOS's banners or alerts, which Settings shows and opens; Windows' and the Linux desktop's notification settings, which Settings opens).
 
 The window opens again where it was, as big and in the mode it was in (floating, maximized, full screen) when KaSH was closed.
 
 
 == Installing
 
-Each https://github.com/KodeinKoders/KaSH/releases[release] has a disk image for macOS (Apple silicon), signed and notarized by Apple, and an installer for Windows on each processor (`x64`, `arm64`), signed.
+Each https://github.com/KodeinKoders/KaSH/releases[release] has a disk image for macOS (Apple silicon), signed and notarized by Apple, an installer for Windows on each processor (`x64`, `arm64`), signed, and an archive for Linux on each processor (`KaSH-<version>-linux-x64.tar.gz`, `KaSH-<version>-linux-arm64.tar.gz`), signed with minisign.
 On macOS, open the disk image and drag KaSH into Applications.
 On Windows, the installer installs KaSH for the user who runs it, without an administrator.
+On Linux, unpack the archive anywhere and run `KaSH-<version>/bin/KaSH`: KaSH offers to install itself in `~/.local/share/KaSH-app`, with an entry in the applications menu, then opens from there (Settings › General › Installation installs it, replaces it or uninstalls it later).
+It needs glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40 and later) and an X11 session, or XWayland.
 A new version keeps the services and the settings of the one before.
 
 === Updates
 
-A KaSH installed from a release, from its disk image on macOS or from its installer on Windows, updates itself to the latest release.
+A KaSH installed from a release, from its disk image on macOS, from its installer on Windows, or by itself on Linux, updates itself to the latest release.
 The *Updates* section of Settings › General says how often it looks for one (hourly, daily, weekly, or only when you ask), and what it does with one it finds:
 
 * *Notify*: it says so in the title bar, and downloads it when you ask.
@@ -81,10 +83,11 @@ The *Updates* section of Settings › General says how often it looks for one (h
 * *Install on quit*, the default: it also installs it when you quit KaSH.
 
 KaSH never restarts on its own.
-It only installs a version that is signed by Kodein: notarized by Apple on macOS, and signed with Kodein's certificate on Windows.
+It only installs a version that is signed by Kodein: notarized by Apple on macOS, signed with Kodein's certificate on Windows, and signed with Kodein's minisign key on Linux.
 It reads `latest.json` of the latest release on GitHub, and goes through the proxy that the system is set to.
 A copy that runs from the disk image, or from the Downloads folder, does not update itself: move it to the Applications folder first.
 On Windows, only the KaSH that its installer put in `%LOCALAPPDATA%\KaSH` updates itself, once it has quit, and not while another KaSH runs from there.
+On Linux, only the KaSH that installed itself in `~/.local/share/KaSH-app` does, the same way: one that runs from an unpacked archive offers to install itself instead.
 
 On macOS, an organization can set the updates with a configuration profile, in the preferences domain `app.kash`.
 Only the values that a profile imposes are read:
@@ -113,12 +116,12 @@ The disk image it names must still be signed by Kodein and notarized.
 
 == Building
 
-KaSH builds and runs on macOS (Apple silicon) and on Windows (ARM64, and x64, which only the CI builds, and which was not tried yet), each built on its own system.
+KaSH builds and runs on macOS (Apple silicon), on Windows (ARM64, and x64, which only the CI builds, and which was not tried yet) and on Linux (ARM64, and x64, which only the CI builds), each built on its own system.
 JCEF is built from sources, from the `jcef` git submodule: JetBrains publishes the jar of JCEF, but not its native libraries.
 
 CEF is not the official build, which leaves the proprietary codecs out, but Kodein's, https://github.com/KodeinKoders/BoCEFwPC[BoCEFwPC], which has them: the services can play their MP4 videos (H.264, AAC).
 Its version is `cef` in `gradle/libs.versions.toml`, and its SHA-256 is in `jcef-native/build.gradle.kts`.
-It is built for Apple silicon and for Windows (ARM64 and x64): KaSH does not build on an Intel Mac.
+It is built for Apple silicon, for Windows and for Linux (ARM64 and x64): KaSH does not build on an Intel Mac.
 H.264, AAC and HEVC are covered by patents in many countries: whoever distributes KaSH is responsible for the patent licences that apply to them.
 
 === macOS
@@ -176,6 +179,25 @@ powershell -ExecutionPolicy Bypass -File scripts\install.ps1
 
 It refuses to while the installed KaSH is running.
 An installer built this way is not signed (only the releases are): Windows' SmartScreen may warn about it once it is copied from another machine.
+
+=== Linux
+
+The build needs GCC, CMake, Ninja, pkg-config and the headers of libX11 (Ubuntu's names below), and Git.
+Gradle downloads Apache Ant and the JetBrains Runtime itself.
+
+[source,bash]
+----
+git submodule update --init
+sudo apt install cmake ninja-build pkg-config libx11-dev
+./gradlew :app:run
+----
+
+The tests draw in windows: run them on a display, or under `xvfb-run`.
+
+`./gradlew :app:packageTarGz` makes the archive, in `app/build/compose/binaries/main/tar`, and `scripts/check-linux-archive.sh <archive> <x64|arm64>` checks it as the releases are checked: its processor, its permissions, and the newest glibc that it needs.
+That glibc is the one of the compiler that built JCEF: an archive built on a recent system does not run on an older one.
+The launch at login, the badge of the dock and the updates only work in the installed copy.
+Chromium runs without its sandbox, as JCEF runs it on every system.
 
 [IMPORTANT]
 ====

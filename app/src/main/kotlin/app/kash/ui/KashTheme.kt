@@ -21,6 +21,8 @@ import org.jetbrains.jewel.ui.ComponentStyling
 import org.jetbrains.jewel.window.styling.TitleBarStyle
 import org.jetbrains.skiko.SystemTheme
 import org.jetbrains.skiko.currentSystemTheme
+import app.kash.platform.desktopIntegration
+import kotlinx.coroutines.flow.firstOrNull
 
 /** The colors of the design (`--bg`, `--panel`… of its artboards), for what Jewel's components do not draw themselves. */
 class KashColors(
@@ -100,15 +102,43 @@ fun KashTheme(dark: Boolean, content: @Composable () -> Unit) {
 private const val SYSTEM_THEME_POLL_MS = 1_000L
 
 /**
- * Whether the system is dark, read again every second while [follow] is true, so that KaSH follows macOS when its appearance changes.
+ * Whether the system is dark, read again every second while [follow] is true, so that KaSH follows macOS when its appearance changes; on Linux,
+ * as the desktop says it and whenever it changes ([DesktopIntegration.systemDark]), which Skiko does not read there.
  *
  * Compose's `isSystemInDarkTheme()` does that only inside a window, and the theme of the application is decided outside them (as in KaTTY).
  */
 @Composable
-fun rememberSystemDark(follow: Boolean): State<Boolean> = produceState(currentSystemTheme == SystemTheme.DARK, follow) {
+fun rememberSystemDark(follow: Boolean): State<Boolean> = produceState(systemDarkAtStart(), follow) {
     if (!follow) return@produceState
+    val changes = desktopIntegration.systemDark()
+    if (changes != null) {
+        withContext(Dispatchers.IO) { changes.collect { value = it } }
+        return@produceState
+    }
     while (true) {
         value = withContext(Dispatchers.IO) { currentSystemTheme == SystemTheme.DARK }
         delay(SYSTEM_THEME_POLL_MS)
     }
 }
+
+// What the system said when KaSH started (readSystemDarkAtStart), the first value of what follows it.
+@Volatile
+private var darkAtStart: Boolean? = null
+
+/**
+ * Reads whether the system is dark, once, when KaSH starts and **not on Swing's thread**: Skiko's reading, or on Linux the desktop's answer
+ * (2 s at most, light without one), which is a round trip on D-Bus.
+ */
+fun readSystemDarkAtStart(): Boolean {
+    val changes = desktopIntegration.systemDark()
+    val dark = if (changes == null) {
+        currentSystemTheme == SystemTheme.DARK
+    } else {
+        kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(2_000) { changes.firstOrNull() } } ?: false
+    }
+    darkAtStart = dark
+    return dark
+}
+
+/** Whether the system was dark when KaSH started ([readSystemDarkAtStart]), or Skiko's reading when it was not read. */
+fun systemDarkAtStart(): Boolean = darkAtStart ?: (currentSystemTheme == SystemTheme.DARK)

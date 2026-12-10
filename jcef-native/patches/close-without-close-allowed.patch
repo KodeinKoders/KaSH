@@ -1,0 +1,25 @@
+diff --git a/java/org/cef/browser/CefBrowser_N.java b/java/org/cef/browser/CefBrowser_N.java
+index c5d79a4..e988bb4 100644
+--- a/java/org/cef/browser/CefBrowser_N.java
++++ b/java/org/cef/browser/CefBrowser_N.java
+@@ -7,6 +7,7 @@ package org.cef.browser;
+ import org.cef.CefApp;
+ import org.cef.CefBrowserSettings;
+ import org.cef.CefClient;
++import org.cef.OS;
+ import org.cef.browser.CefDevToolsClient.DevToolsException;
+ import org.cef.callback.CefDragData;
+ import org.cef.callback.CefNativeAdapter;
+@@ -159,6 +160,12 @@ abstract class CefBrowser_N extends CefNativeAdapter implements CefBrowser, CefA
+             // Allow the close to proceed.
+             return false;
+         }
++        // KaSH: on Linux, a browser that close(true) closes is closed, and its window is left alone. CEF asks here for every close there (its
++        // X11 window takes the WM_DELETE_WINDOW that it sends itself for a close by the window manager), and the close that this cancelled
++        // kept every browser open: JCEF never stopped Chromium, and quitting waited for it. Allowed, CEF destroys its own X11 window. Not
++        // elsewhere: JCEF's close destroys the view (macOS) or the window (Windows) without asking, and a close allowed here would send
++        // CEF's close to the top-level window there (performClose:, WM_CLOSE), KaSH's.
++        if (isClosing_ && OS.isLinux()) return false;
+         // Cancel the close.
+         return true;
+     }

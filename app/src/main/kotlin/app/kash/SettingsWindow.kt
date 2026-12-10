@@ -100,7 +100,7 @@ import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.ui.component.TextField
 import org.jetbrains.jewel.ui.component.VerticallyScrollableContainer
 import org.jetbrains.jewel.window.DecoratedWindow
-import org.jetbrains.jewel.window.TitleBar
+import app.kash.ui.KashTitleBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -135,7 +135,7 @@ fun SettingsWindow(model: KashModel, notifier: Notifier, icons: ServiceIcons, up
     DecoratedWindow(onCloseRequest = onClose, state = rememberWindowState(size = DpSize(960.dp, 720.dp)), title = title, icon = remember { AppIcon.painter() }) {
         // The size of the text that Settings › Appearance gives, inside the window (UiScaled).
         UiScaled {
-            TitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
+            KashTitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
             CompositionLocalProvider(LocalAwtWindow provides window) {
                 SettingsContent(model, notifier, icons, updates, onClose)
             }
@@ -298,6 +298,8 @@ private fun GeneralPage(draft: Settings, updates: UpdateControls, onChange: (Set
         }
     }
     UpdatesSection(draft, updates, onChange)
+    // On Linux: where this copy is installed, and the buttons that install or uninstall it.
+    InstallationSection(LocalInstall.current)
 }
 
 /**

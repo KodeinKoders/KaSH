@@ -9,8 +9,12 @@ import app.kash.core.Language
 import app.kash.core.TimeLabel
 import java.util.Locale
 
-/** Whether the texts that name the system are Windows' (its settings, its taskbar, its shortcuts), or macOS's. */
+/** Whether the texts that name the system are Windows' (its settings, its taskbar), Linux's (its desktop), or macOS's. */
 private val onWindows = hostSystem == HostSystem.WINDOWS
+private val onLinux = hostSystem == HostSystem.LINUX
+
+/** Whether the shortcuts are a PC's (Ctrl), on Windows and Linux, or a Mac's (⌘). */
+private val onPc = hostSystem != HostSystem.MACOS
 
 /** Every text of the interface, in one language. */
 @Suppress("PropertyName")
@@ -327,6 +331,31 @@ interface Strings {
     val updatesDisabled: String
     fun downloadKash(version: String): String
     fun restartToInstall(version: String): String
+
+    // The installation on Linux (InstallDialogs)
+    val installation: String
+    val installTitle: String
+    fun installBody(running: String, app: String): String
+    val replaceTitle: String
+
+    /** [installed] (null: not known) is installed in [app], and this copy is [version] (null: not known). */
+    fun replaceBody(installed: String?, version: String?, app: String): String
+    val notNow: String
+    val installingTitle: String
+    fun installingBody(app: String): String
+    val installFailedTitle: String
+    fun installNotKash(path: String): String
+    fun installRunning(path: String): String
+    fun installCopyFailed(path: String, detail: String): String
+    fun installedIn(app: String): String
+    fun notInstalled(running: String): String
+    val installKash: String
+    val replaceKash: String
+    val uninstallKash: String
+    val uninstallTitle: String
+    fun uninstallBody(app: String, data: String?): String
+    val uninstallConfirm: String
+    fun uninstallRunning(path: String): String
 }
 
 object French : Strings {
@@ -335,7 +364,7 @@ object French : Strings {
         if (after == null) "L'heure à laquelle KaSH a reçu ce message, et non celle de son envoi : il était déjà là quand KaSH l'a vu pour la première fois."
         else "L'heure à laquelle KaSH a reçu ce message, et non celle de son envoi : il est arrivé pendant que KaSH ne surveillait pas ce service, après $after."
     override val timeLabel = TimeLabel(Locale.FRENCH, "HH:mm", "'Hier', HH:mm", "d MMM, HH:mm", "d MMM yyyy, HH:mm", "'Aujourd''hui'", "'Hier'", "d MMM", "d MMM yyyy")
-    override val alreadyRunning = if (onWindows) "KaSH est déjà ouvert. Fermez-le avant de le relancer." else "KaSH est déjà ouvert. Quittez-le (⌘Q) avant de le relancer."
+    override val alreadyRunning = if (onPc) "KaSH est déjà ouvert. Fermez-le avant de le relancer." else "KaSH est déjà ouvert. Quittez-le (⌘Q) avant de le relancer."
     override val inbox = "Non lus"
     override fun inboxSummary(messages: Int, conversations: Int) =
         "$messages message${s(messages)} non lu${s(messages)} dans $conversations conversation${s(conversations)}"
@@ -358,7 +387,7 @@ object French : Strings {
     override val textSize = "Taille du texte"
     override val textSizeHint = "La taille du texte des fenêtres de KaSH, pas celle des pages des services."
     override val defaultZoom = "Zoom des pages"
-    override val defaultZoomHint = if (onWindows) "Le zoom des pages des services qui n'en ont pas un à elles (Ctrl++ et Ctrl+−, ou le menu « … » d'un service)." else "Le zoom des pages des services qui n'en ont pas un à elles (⌘+ et ⌘−, ou le menu « … » d'un service)."
+    override val defaultZoomHint = if (onPc) "Le zoom des pages des services qui n'en ont pas un à elles (Ctrl++ et Ctrl+−, ou le menu « … » d'un service)." else "Le zoom des pages des services qui n'en ont pas un à elles (⌘+ et ⌘−, ou le menu « … » d'un service)."
     override val quietHours = "Horaires de Ne pas déranger"
     override val quietHoursHint = "Ne pas déranger se met en route à ces heures. Pendant une plage, la cloche du rail le lève jusqu'à la fin de la plage."
     override val serviceQuietHoursHint = "À ces heures, les notifications de ce service ne s'affichent pas, sauf celles des contacts prioritaires."
@@ -479,8 +508,8 @@ object French : Strings {
     override val inboxTab = "Onglet Non lus"
     override val startup = "Démarrage"
     override val launchAtLogin = "Lancer à l'ouverture de la session"
-    override val launchAtLoginUnavailable = if (onWindows) "Disponible dans l'application installée." else "Disponible dans l'application installée (KaSH.app)."
-    override val launchAtLoginApproval = if (onWindows) "Désactivé dans le Gestionnaire des tâches › Applications de démarrage : à réactiver là, ou en le recochant ici." else "À autoriser dans Réglages Système › Général › Ouverture."
+    override val launchAtLoginUnavailable = if (onPc) "Disponible dans l'application installée." else "Disponible dans l'application installée (KaSH.app)."
+    override val launchAtLoginApproval = if (onLinux) "Désactivé dans les applications au démarrage du bureau : à réactiver là, ou en le recochant ici." else if (onWindows) "Désactivé dans le Gestionnaire des tâches › Applications de démarrage : à réactiver là, ou en le recochant ici." else "À autoriser dans Réglages Système › Général › Ouverture."
     override val language = "Langue"
     override val interfaceLanguage = "Langue de l'interface"
     override val systemLanguage = "Langue du système"
@@ -501,25 +530,25 @@ object French : Strings {
     override val kashNotifications = "Notifications de KaSH"
     override val kashNotificationsHint = "Une fenêtre de KaSH en haut à droite de l'écran."
     override val systemNotifications = "Notifications du système"
-    override val systemNotificationsHint = if (onWindows) "Les notifications de Windows, réglées dans Paramètres › Système › Notifications." else "Le Centre de notifications de macOS, réglé dans Réglages Système › Notifications."
-    override val systemNotificationsUnavailable = if (onWindows) "Indisponibles : la bibliothèque de KaSH pour Windows n'a pas pu être chargée." else "Seulement dans l'application signée (KaSH.app), pas en développement."
-    override val systemNotificationsDenied = if (onWindows) "Windows refuse les notifications de KaSH : autorisez-les dans Paramètres › Système › Notifications." else "macOS refuse les notifications de KaSH : autorisez-les dans Réglages Système › Notifications › KaSH."
+    override val systemNotificationsHint = if (onLinux) "Les notifications du bureau (GNOME, KDE…), réglées dans ses Paramètres › Notifications." else if (onWindows) "Les notifications de Windows, réglées dans Paramètres › Système › Notifications." else "Le Centre de notifications de macOS, réglé dans Réglages Système › Notifications."
+    override val systemNotificationsUnavailable = if (onLinux) "Indisponibles : le bureau n'a pas de service de notifications (org.freedesktop.Notifications sur D-Bus)." else if (onWindows) "Indisponibles : la bibliothèque de KaSH pour Windows n'a pas pu être chargée." else "Seulement dans l'application signée (KaSH.app), pas en développement."
+    override val systemNotificationsDenied = if (onLinux) "Le bureau refuse les notifications de KaSH : autorisez-les dans ses Paramètres › Notifications." else if (onWindows) "Windows refuse les notifications de KaSH : autorisez-les dans Paramètres › Système › Notifications." else "macOS refuse les notifications de KaSH : autorisez-les dans Réglages Système › Notifications › KaSH."
     override val notificationDuration = "Durée d'affichage"
     override val temporaryNotifications = "Temporaires : elles disparaissent après 6 secondes"
     override val permanentNotifications = "Permanentes : elles restent jusqu'à ce qu'on les ferme"
-    override fun systemDuration(style: NotificationAlertStyle) = if (onWindows) "Windows les affiche quelques secondes, puis les garde dans le centre de notifications." else when (style) {
+    override fun systemDuration(style: NotificationAlertStyle) = if (onLinux) "Le bureau les affiche quelques secondes, puis les garde dans sa liste de notifications." else if (onWindows) "Windows les affiche quelques secondes, puis les garde dans le centre de notifications." else when (style) {
         NotificationAlertStyle.BANNERS -> "macOS les affiche en bannières, qui disparaissent après quelques secondes."
         NotificationAlertStyle.ALERTS -> "macOS les affiche en alertes, qui restent jusqu'à ce qu'on les ferme."
         NotificationAlertStyle.NONE -> "macOS ne les affiche pas à l'écran, seulement dans le Centre de notifications."
         NotificationAlertStyle.UNAVAILABLE -> "macOS les affiche en bannières ou en alertes, selon ses réglages."
     }
-    override val systemDurationHint = if (onWindows) "KaSH ne peut pas le choisir : Windows le règle dans Paramètres › Système › Notifications." else "KaSH ne peut pas le choisir : c'est le style des alertes de KaSH dans Réglages Système › Notifications."
-    override val openSystemNotificationSettings = if (onWindows) "Changer dans les Paramètres…" else "Changer dans les Réglages Système…"
+    override val systemDurationHint = if (onLinux) "KaSH ne peut pas le choisir : c'est le bureau qui le règle." else if (onWindows) "KaSH ne peut pas le choisir : Windows le règle dans Paramètres › Système › Notifications." else "KaSH ne peut pas le choisir : c'est le style des alertes de KaSH dans Réglages Système › Notifications."
+    override val openSystemNotificationSettings = if (onPc) "Changer dans les Paramètres…" else "Changer dans les Réglages Système…"
     override val sendTestNotification = "Envoyer une notification de test"
     override val testNotificationTitle = "Notification de test"
     override val testNotificationBody = "Les notifications des services ressembleront à celle-ci."
     override val playSound = "Jouer un son"
-    override val dockBadge = if (onWindows) "Pastille du bouton de la barre des tâches" else "Pastille de l'icône du Dock"
+    override val dockBadge = if (onLinux) "Pastille de l'icône du dock" else if (onWindows) "Pastille du bouton de la barre des tâches" else "Pastille de l'icône du Dock"
     override val dockTotal = "Nombre total de messages non lus"
     override val dockDot = "Un simple point"
     override val dockNone = "Aucune pastille"
@@ -628,6 +657,33 @@ object French : Strings {
     override fun downloadKash(version: String) = "Télécharger KaSH $version"
     override fun restartToInstall(version: String) = "Redémarrer KaSH pour installer $version"
 
+    override val installation = "Installation"
+    override val installTitle = "Installer KaSH ?"
+    override fun installBody(running: String, app: String) =
+        "Ce KaSH s'exécute depuis $running. L'installer le copie dans $app, l'ajoute au menu des applications et lui permet de se mettre à jour, " +
+            "puis l'ouvre depuis là. Vos services, leurs connexions et vos réglages sont conservés."
+    override val replaceTitle = "Remplacer le KaSH installé ?"
+    override fun replaceBody(installed: String?, version: String?, app: String) =
+        "${installed?.let { "KaSH $it est installé" } ?: "Un KaSH est installé"} dans $app. Le remplacer y installe ${version?.let { "KaSH $it" } ?: "ce KaSH"} à la place, " +
+            "puis l'ouvre depuis là. Vos services, leurs connexions et vos réglages sont conservés."
+    override val notNow = "Pas maintenant"
+    override val installingTitle = "Installation de KaSH"
+    override fun installingBody(app: String) = "Copie de KaSH dans $app…"
+    override val installFailedTitle = "KaSH n'a pas pu être installé"
+    override fun installNotKash(path: String) = "$path n'est pas une copie de KaSH : déplacez-le ailleurs, puis installez KaSH."
+    override fun installRunning(path: String) = "Un KaSH s'exécute depuis $path : quittez-le, puis installez celui-ci."
+    override fun installCopyFailed(path: String, detail: String) = "KaSH n'a pas pu être copié dans $path : $detail"
+    override fun installedIn(app: String) = "Installé dans $app."
+    override fun notInstalled(running: String) = "Ce KaSH s'exécute depuis $running, sans être installé : il ne se met pas à jour et n'est pas dans le menu des applications."
+    override val installKash = "Installer KaSH…"
+    override val replaceKash = "Remplacer le KaSH installé…"
+    override val uninstallKash = "Désinstaller KaSH…"
+    override val uninstallTitle = "Désinstaller KaSH ?"
+    override fun uninstallBody(app: String, data: String?) =
+        "KaSH se ferme, puis $app et son entrée du menu des applications sont supprimés. Vos services, leurs connexions et vos réglages restent${data?.let { " dans $it" }.orEmpty()}."
+    override val uninstallConfirm = "Désinstaller"
+    override fun uninstallRunning(path: String) = "Un autre KaSH s'exécute depuis $path : quittez-le, puis désinstallez KaSH."
+
     private fun s(count: Int) = if (count > 1) "s" else ""
 }
 
@@ -637,7 +693,7 @@ object English : Strings {
         if (after == null) "When KaSH received this message, not when it was sent: it was already there when KaSH first saw it."
         else "When KaSH received this message, not when it was sent: it came while KaSH was not watching this service, after $after."
     override val timeLabel = TimeLabel(Locale.ENGLISH, "h:mm a", "'Yesterday', h:mm a", "MMM d, h:mm a", "MMM d, yyyy, h:mm a", "'Today'", "'Yesterday'", "MMM d", "MMM d, yyyy")
-    override val alreadyRunning = if (onWindows) "KaSH is already open. Close it before launching it again." else "KaSH is already open. Quit it (⌘Q) before launching it again."
+    override val alreadyRunning = if (onPc) "KaSH is already open. Close it before launching it again." else "KaSH is already open. Quit it (⌘Q) before launching it again."
     override val inbox = "Unread"
     override fun inboxSummary(messages: Int, conversations: Int) =
         "$messages unread message${s(messages)} in $conversations conversation${s(conversations)}"
@@ -660,7 +716,7 @@ object English : Strings {
     override val textSize = "Text size"
     override val textSizeHint = "The size of the text of KaSH's windows, not of the services' pages."
     override val defaultZoom = "Zoom of the pages"
-    override val defaultZoomHint = if (onWindows) "The zoom of the services' pages that have none of their own (Ctrl++ and Ctrl+−, or a service's \"…\" menu)." else "The zoom of the services' pages that have none of their own (⌘+ and ⌘−, or a service's \"…\" menu)."
+    override val defaultZoomHint = if (onPc) "The zoom of the services' pages that have none of their own (Ctrl++ and Ctrl+−, or a service's \"…\" menu)." else "The zoom of the services' pages that have none of their own (⌘+ and ⌘−, or a service's \"…\" menu)."
     override val quietHours = "Do Not Disturb hours"
     override val quietHoursHint = "Do Not Disturb turns on at these hours. During a range, the rail's bell lifts it until the range ends."
     override val serviceQuietHoursHint = "At these hours, this service's notifications are not shown, except the priority contacts'."
@@ -781,8 +837,8 @@ object English : Strings {
     override val inboxTab = "Unread tab"
     override val startup = "Startup"
     override val launchAtLogin = "Launch at login"
-    override val launchAtLoginUnavailable = if (onWindows) "Available in the installed application." else "Available in the installed application (KaSH.app)."
-    override val launchAtLoginApproval = if (onWindows) "Turned off in Task Manager › Startup apps: turn it on there, or check it here again." else "To allow in System Settings › General › Login Items."
+    override val launchAtLoginUnavailable = if (onPc) "Available in the installed application." else "Available in the installed application (KaSH.app)."
+    override val launchAtLoginApproval = if (onLinux) "Turned off in the desktop's startup applications: turn it on there, or check it here again." else if (onWindows) "Turned off in Task Manager › Startup apps: turn it on there, or check it here again." else "To allow in System Settings › General › Login Items."
     override val language = "Language"
     override val interfaceLanguage = "Interface language"
     override val systemLanguage = "System language"
@@ -803,25 +859,25 @@ object English : Strings {
     override val kashNotifications = "KaSH's notifications"
     override val kashNotificationsHint = "A window of KaSH at the top right of the screen."
     override val systemNotifications = "System notifications"
-    override val systemNotificationsHint = if (onWindows) "Windows' notifications, set in Settings › System › Notifications." else "macOS's Notification Center, set in System Settings › Notifications."
-    override val systemNotificationsUnavailable = if (onWindows) "Unavailable: KaSH's library for Windows could not be loaded." else "Only in the signed application (KaSH.app), not in development."
-    override val systemNotificationsDenied = if (onWindows) "Windows refuses KaSH's notifications: allow them in Settings › System › Notifications." else "macOS refuses KaSH's notifications: allow them in System Settings › Notifications › KaSH."
+    override val systemNotificationsHint = if (onLinux) "The desktop's notifications (GNOME, KDE…), set in its Settings › Notifications." else if (onWindows) "Windows' notifications, set in Settings › System › Notifications." else "macOS's Notification Center, set in System Settings › Notifications."
+    override val systemNotificationsUnavailable = if (onLinux) "Unavailable: the desktop has no notification service (org.freedesktop.Notifications on D-Bus)." else if (onWindows) "Unavailable: KaSH's library for Windows could not be loaded." else "Only in the signed application (KaSH.app), not in development."
+    override val systemNotificationsDenied = if (onLinux) "The desktop refuses KaSH's notifications: allow them in its Settings › Notifications." else if (onWindows) "Windows refuses KaSH's notifications: allow them in Settings › System › Notifications." else "macOS refuses KaSH's notifications: allow them in System Settings › Notifications › KaSH."
     override val notificationDuration = "How long they stay"
     override val temporaryNotifications = "Temporary: they go away after 6 seconds"
     override val permanentNotifications = "Permanent: they stay until they are closed"
-    override fun systemDuration(style: NotificationAlertStyle) = if (onWindows) "Windows shows them for a few seconds, then keeps them in its notification center." else when (style) {
+    override fun systemDuration(style: NotificationAlertStyle) = if (onLinux) "The desktop shows them for a few seconds, then keeps them in its list of notifications." else if (onWindows) "Windows shows them for a few seconds, then keeps them in its notification center." else when (style) {
         NotificationAlertStyle.BANNERS -> "macOS shows them as banners, which go away after a few seconds."
         NotificationAlertStyle.ALERTS -> "macOS shows them as alerts, which stay until they are closed."
         NotificationAlertStyle.NONE -> "macOS does not show them on the screen, only in the Notification Center."
         NotificationAlertStyle.UNAVAILABLE -> "macOS shows them as banners or alerts, as its settings say."
     }
-    override val systemDurationHint = if (onWindows) "KaSH cannot choose it: Windows sets it in Settings › System › Notifications." else "KaSH cannot choose it: it is KaSH's alert style in System Settings › Notifications."
-    override val openSystemNotificationSettings = if (onWindows) "Change in Settings…" else "Change in System Settings…"
+    override val systemDurationHint = if (onLinux) "KaSH cannot choose it: the desktop sets it." else if (onWindows) "KaSH cannot choose it: Windows sets it in Settings › System › Notifications." else "KaSH cannot choose it: it is KaSH's alert style in System Settings › Notifications."
+    override val openSystemNotificationSettings = if (onPc) "Change in Settings…" else "Change in System Settings…"
     override val sendTestNotification = "Send a test notification"
     override val testNotificationTitle = "Test notification"
     override val testNotificationBody = "The services' notifications will look like this one."
     override val playSound = "Play a sound"
-    override val dockBadge = if (onWindows) "Taskbar button badge" else "Dock icon badge"
+    override val dockBadge = if (onLinux) "Dock icon badge" else if (onWindows) "Taskbar button badge" else "Dock icon badge"
     override val dockTotal = "Total number of unread messages"
     override val dockDot = "A simple dot"
     override val dockNone = "No badge"
@@ -930,6 +986,33 @@ object English : Strings {
     override val updatesDisabled = "Updates are turned off by your organization."
     override fun downloadKash(version: String) = "Download KaSH $version"
     override fun restartToInstall(version: String) = "Restart KaSH to install $version"
+
+    override val installation = "Installation"
+    override val installTitle = "Install KaSH?"
+    override fun installBody(running: String, app: String) =
+        "This KaSH runs from $running. Installing it copies it to $app, adds it to the applications menu and lets it update itself, then opens it " +
+            "from there. Your services, their sign-ins and your settings are kept."
+    override val replaceTitle = "Replace the installed KaSH?"
+    override fun replaceBody(installed: String?, version: String?, app: String) =
+        "${installed?.let { "KaSH $it is" } ?: "A KaSH is"} installed in $app. Replacing it installs ${version?.let { "KaSH $it" } ?: "this KaSH"} there instead, " +
+            "then opens it from there. Your services, their sign-ins and your settings are kept."
+    override val notNow = "Not now"
+    override val installingTitle = "Installing KaSH"
+    override fun installingBody(app: String) = "Copying KaSH to $app…"
+    override val installFailedTitle = "Could not install KaSH"
+    override fun installNotKash(path: String) = "$path is not a copy of KaSH: move it away, then install KaSH."
+    override fun installRunning(path: String) = "A KaSH runs from $path: quit it, then install this one."
+    override fun installCopyFailed(path: String, detail: String) = "KaSH could not be copied to $path: $detail"
+    override fun installedIn(app: String) = "Installed in $app."
+    override fun notInstalled(running: String) = "This KaSH runs from $running and is not installed: it does not update itself and is not in the applications menu."
+    override val installKash = "Install KaSH…"
+    override val replaceKash = "Replace the installed KaSH…"
+    override val uninstallKash = "Uninstall KaSH…"
+    override val uninstallTitle = "Uninstall KaSH?"
+    override fun uninstallBody(app: String, data: String?) =
+        "KaSH quits, then $app and its entry in the applications menu are removed. Your services, their sign-ins and your settings stay${data?.let { " in $it" }.orEmpty()}."
+    override val uninstallConfirm = "Uninstall"
+    override fun uninstallRunning(path: String) = "Another KaSH runs from $path: quit it, then uninstall KaSH."
 
     // English puts a plural on everything but one: "0 services", "1 service".
     private fun s(count: Int) = if (count != 1) "s" else ""

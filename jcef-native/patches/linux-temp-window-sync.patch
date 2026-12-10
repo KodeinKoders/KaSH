@@ -1,0 +1,15 @@
+diff --git a/native/temp_window_x11.cc b/native/temp_window_x11.cc
+index 1f3601e..5d42721 100644
+--- a/native/temp_window_x11.cc
++++ b/native/temp_window_x11.cc
+@@ -49,6 +49,10 @@ TempWindowX11::TempWindowX11() : xwindow_(kNullWindowHandle) {
+ 
+   xwindow_ = CreateTempWindow();
+   CHECK(xwindow_);
++  // KaSH: the window has to be on the X server before Chromium uses it. This display is Xlib's, a connection of its own, not Chromium's (an
++  // XCB one): Xlib kept the creation in its buffer, and Chromium created the window of a browser that is not shown in a parent that the server
++  // did not know yet (BadWindow in chrome_debug.log): the browser had no window.
++  XSync(g_xdisplay, False);
+ }
+ 
+ TempWindowX11::~TempWindowX11() {

@@ -47,7 +47,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import org.jetbrains.jewel.ui.component.Text
 import org.jetbrains.jewel.window.DecoratedWindowScope
-import org.jetbrains.jewel.window.TitleBar
+import app.kash.ui.KashTitleBar
 import org.jetbrains.jewel.window.utils.clientRegion
 
 /** The main window's content: the title bar, the rail of the services, and the Unread tab or the selected service. */
@@ -66,7 +66,7 @@ fun DecoratedWindowScope.MainWindowContent(model: KashModel, icons: ServiceIcons
     // bar, and the rail is inactive.
     val quitting = model.quitting
     val update = updates.state.collectAsState().value
-    TitleBar {
+    KashTitleBar {
         if (!quitting) {
             // A service's header is here, so that its page has the whole height of the window: its tile, title, address and count on the
             // left, its buttons on the right. The Unread tab has its title there too. The search's field is in the middle.
