@@ -2,21 +2,32 @@
 
 package app.kash
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toAwtImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.height
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.kash.ui.English
 import app.kash.ui.French
 import app.kash.ui.KashTheme
 import app.kash.ui.LocalStrings
+import app.kash.ui.LocalUiScale
+import app.kash.ui.UiScaled
 import java.io.File
 import java.time.ZoneId
+import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -29,6 +40,7 @@ class AboutWindowTest {
 
         onNodeWithContentDescription("KaSH logo").assertIsDisplayed()
         onNodeWithText("KaSH").assertIsDisplayed()
+        onNodeWithText("Kodein aggregated Social Hub").assertIsDisplayed()
         onNodeWithText(versionText(English)).assertIsDisplayed()
         onNodeWithText(commitDateText(English)!!).assertIsDisplayed()
         onNodeWithText("Chromium 150.0.7871.290").assertIsDisplayed()
@@ -52,6 +64,38 @@ class AboutWindowTest {
 
         branch = "main"
         onNodeWithText("Branch", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun theWindowGrowsWithTheTextSoThatNoLineIsCutOrWrapped() {
+        for (scale in listOf(1f, 1.75f)) {
+            runComposeUiTest {
+                val size = aboutContentSize(scale)
+                setContent {
+                    CompositionLocalProvider(LocalUiScale provides scale) {
+                        KashTheme(false) {
+                            UiScaled {
+                                Box(Modifier.size(size)) {
+                                    AboutContent(chromiumVersion = "150.0.7871.290", branch = "feature/a-branch-whose-name-is-longer-than-the-window")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // A line that does not fit is not pushed out of the column: it is given what height is left, down to none.
+                val line = onNodeWithText(versionText(English)).getUnclippedBoundsInRoot().height
+                for (text in listOf("Kodein aggregated Social Hub", "Branch", commitDateText(English)!!, "Chromium 150.0.7871.290", "Made with love by Kodein Koders")) {
+                    val bounds = onNodeWithText(text, substring = true).getUnclippedBoundsInRoot()
+                    assertTrue(bounds.bottom <= size.height, "$text is in the window at $scale: $bounds")
+                    // A branch with a long name is cut short.
+                    assertTrue(bounds.height > line * 0.75f && bounds.height < line * 1.5f, "$text is one whole line at $scale: $bounds")
+                }
+                // To look at: build/renders/about-100.png, about-175.png.
+                File("build/renders").mkdirs()
+                ImageIO.write(onRoot().captureToImage().toAwtImage(), "png", File("build/renders/about-${(scale * 100).toInt()}.png"))
+            }
+        }
     }
 
     @Test

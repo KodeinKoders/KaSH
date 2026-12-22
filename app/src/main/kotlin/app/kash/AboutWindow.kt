@@ -16,14 +16,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.LinkAnnotation
@@ -38,15 +37,19 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogModalityType
+import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.WindowPosition
-import androidx.compose.ui.window.rememberWindowState
+import androidx.compose.ui.window.rememberDialogState
+import app.kash.platform.HostSystem
+import app.kash.platform.hostSystem
 import app.kash.ui.Kash
+import app.kash.ui.KashColors
+import app.kash.ui.LocalUiScale
 import app.kash.ui.UiScaled
 import app.kash.ui.Strings
 import app.kash.ui.strings
 import org.jetbrains.jewel.ui.component.Text
-import org.jetbrains.jewel.window.DecoratedWindow
-import app.kash.ui.KashTitleBar
 import org.slf4j.LoggerFactory
 import java.awt.Desktop
 import java.awt.EventQueue
@@ -121,19 +124,31 @@ internal fun takeSettingsItem(onSettings: () -> Unit) {
 }
 
 /**
- * The About window: the logo, the name, the version and the commit, the version of Chromium ([chromiumVersion]), and who made it, with a link.
- * A window of its own, which is closed with its button, Escape or ⌘W; it does not keep anything.
+ * The About window: the logo, the name and what it stands for, the version and the commit, the version of Chromium ([chromiumVersion]), and who
+ * made it, with a link. A dialog that is modal for the whole application, as KaTTY's: no other window of KaSH takes a click or a key while it is
+ * open. It is closed with its button, Escape or ⌘W (Ctrl+W off macOS), and keeps nothing.
+ *
+ * It is not a `DecoratedWindow` of Jewel, which is a frame, and a frame cannot be modal: its title bar is the system's. On macOS that bar is
+ * transparent, with the content under it, as macOS's own About panels are, in the appearance of KaSH's theme.
  */
+// The modality of a dialog is experimental in Compose.
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun AboutWindow(chromiumVersion: String?, updates: UpdateControls, onClose: () -> Unit) {
-    val title = strings.aboutTitle(APP_NAME)
-    val state = rememberWindowState(position = WindowPosition(Alignment.Center), size = DpSize(ABOUT_SIZE.width, ABOUT_SIZE.height + TITLE_BAR_HEIGHT))
-    DecoratedWindow(
+    // As big as KaSH's text is (Settings › Appearance › Text size), which the window's content is given inside it (UiScaled).
+    val content = aboutContentSize(LocalUiScale.current)
+    val size = DpSize(content.width, content.height + TITLE_BAR_HEIGHT)
+    val state = rememberDialogState(position = WindowPosition(Alignment.Center), size = size)
+    // The text of KaSH made bigger or smaller while the window is open.
+    LaunchedEffect(size) { state.size = size }
+    val dark = Kash.colors === KashColors.Dark
+    DialogWindow(
         onCloseRequest = onClose,
-        title = title,
-        icon = remember { AppIcon.painter() },
         state = state,
+        title = strings.aboutTitle(APP_NAME),
+        icon = remember { AppIcon.painter() },
         resizable = false,
+        modalityType = DialogModalityType.ApplicationModal,
         onPreviewKeyEvent = { event ->
             val close = event.type == KeyEventType.KeyDown &&
                 (event.key == Key.Escape || event.key == Key.W && event.isShortcut())
@@ -141,18 +156,31 @@ internal fun AboutWindow(chromiumVersion: String?, updates: UpdateControls, onCl
             close
         },
     ) {
-        // The size of the text that Settings › Appearance gives, inside the window (UiScaled).
+        if (hostSystem == HostSystem.MACOS) {
+            // The JetBrains Runtime reads these properties of the root pane when they change, so they apply to the dialog that is already shown.
+            LaunchedEffect(dark) {
+                window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
+                window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
+                window.rootPane.putClientProperty("apple.awt.windowTitleVisible", false)
+                window.rootPane.putClientProperty("apple.awt.windowAppearance", if (dark) "NSAppearanceNameDarkAqua" else "NSAppearanceNameAqua")
+            }
+        }
         UiScaled {
-            KashTitleBar { Text(title, fontWeight = FontWeight.Medium, modifier = Modifier.align(Alignment.CenterHorizontally)) }
             AboutContent(chromiumVersion, updates = updates)
         }
     }
 }
 
-/** The size of what the About window shows under its title bar. */
-internal val ABOUT_SIZE = DpSize(360.dp, 400.dp)
+/**
+ * The size of what the About window shows under its title bar, which grows with KaSH's text ([uiScale]): at a fixed size the lines wrap, and the
+ * last ones are cut.
+ */
+internal fun aboutContentSize(uiScale: Float): DpSize = DpSize(360.dp * uiScale, 432.dp * uiScale)
 
-// The height of Jewel's title bar.
+/** What [APP_NAME] stands for: its capitals are its letters. A name, the same in every language. */
+internal const val APP_NAME_MEANING = "Kodein aggregated Social Hub"
+
+// The height of a title bar of the system, at most: it does not follow KaSH's text, and the content is centered in what is left.
 private val TITLE_BAR_HEIGHT = 40.dp
 
 /**
@@ -178,7 +206,9 @@ internal fun AboutContent(
         if (logo != null) Image(logo, contentDescription = strings.aboutLogo(APP_NAME), modifier = Modifier.size(120.dp))
         Spacer(Modifier.height(12.dp))
         Text(APP_NAME, color = colors.text, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(4.dp))
+        // What the name stands for: its capitals are its letters.
+        Text(APP_NAME_MEANING, color = colors.text, fontSize = 14.sp, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(8.dp))
         Text(versionText(strings), color = colors.muted, fontSize = 13.sp, textAlign = TextAlign.Center)
         branchText(strings, branch)?.let { text ->
             Spacer(Modifier.height(2.dp))
