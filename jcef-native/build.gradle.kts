@@ -171,11 +171,11 @@ val downloadCef = tasks.register<DownloadCef>("downloadCef") {
     // By platform, as BoCEFwPC's release of the version publishes them. To change with the version.
     sha256 = platform.map {
         mapOf(
-            "macosarm64" to "e1160e61c9ccc420119bdad2a97c6b16f0bdfdbbac70b4c68de362e8bd72f01f",
-            "windowsarm64" to "b7ae4fe52a346a51fbdda4a9236d6b9026e2d2d48966b0556c5d3b541ff7d633",
-            "windows64" to "f1fe69e5a296fef63e5775aa3145295cdfe2d30514f7d20e7ebeb0af35d311da",
-            "linuxarm64" to "e6afe421b800a9f8a6937b3c04061cb5ced55848842bb959bd795054dec29f2a",
-            "linux64" to "3a99b3f3e0721c00d86ddaa8b47d533b66c5a3d10d7dc86451acc59cb64e823c",
+            "macosarm64" to "ff7b387998825094a73a86bb593c0a08a51e63659e95669205020d62389d0ee5",
+            "windowsarm64" to "f58c561d20a3c66fa8135cd6b680297c33853617a667c6827cf1106f24d80e57",
+            "windows64" to "443ff434d0d277014886f93d5713b4153ce6c842d4285207d528b8c385b5d98c",
+            "linuxarm64" to "da08da98b809c38fa2205332ec558c1cc5a928cda23417e35763dda85d2fc445",
+            "linux64" to "c15ba04af48637d09e23af8c2f9bc1b6c2574189e420ac03ee980900e388b9e6",
         ).getValue(it)
     }
     distributionDirectory = jcefDirectory.dir(version.zip(platform) { version, platform -> "third_party/cef/cef_binary_${version}_${platform}_minimal" })
